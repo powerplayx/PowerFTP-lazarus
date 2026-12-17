@@ -1,0 +1,410 @@
+unit PowerFTP.Dialogs;
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  Classes, SysUtils, Forms;
+
+function ConfirmDialog(const ATitle, AMessage, AConfirmText: string; ADanger: Boolean = False): Boolean;
+procedure ShowErrorDialog(const ATitle, AMessage: string);
+procedure ShowInfoDialog(const ATitle, AMessage: string);
+function InputDialog(const ATitle, APrompt, AInitialValue, AConfirmText: string;
+  out AValue: string; APassword: Boolean = False): Boolean;
+function ExportOptionsDialog(out AIncludePasswords: Boolean): Boolean;
+
+implementation
+
+uses
+  Types, Graphics, Controls, StdCtrls, LCLType, ExtCtrls, Math,
+  PowerFTP.Theme, PowerFTP.Controls;
+
+type
+  TDialogKind = (dkInfo, dkError, dkConfirm);
+
+  TMessageForm = class(TForm)
+  private
+    FKind: TDialogKind;
+    FTitleLabel, FMessageLabel: TLabel;
+    FCancelBtn, FOkBtn: TFlatButton;
+    procedure OKClicked(Sender: TObject);
+    procedure CancelClicked(Sender: TObject);
+  protected
+    procedure KeyDown(var Key: Word; Shift: TShiftState); override;
+  public
+    constructor Create(AOwner: TComponent; AKind: TDialogKind; const ATitle, AMessage, AConfirmText: string; ADanger: Boolean);
+  end;
+
+  TInputForm = class(TForm)
+  private
+    FTitleLabel, FPromptLabel: TLabel;
+    FEdit: TThemedEdit;
+    FCancelBtn, FOkBtn: TFlatButton;
+    function GetValue: string;
+    procedure OKClicked(Sender: TObject);
+    procedure CancelClicked(Sender: TObject);
+    procedure EditKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+  protected
+    procedure KeyDown(var Key: Word; Shift: TShiftState); override;
+  public
+    constructor Create(AOwner: TComponent; const ATitle, APrompt, AInitialValue, AConfirmText: string; APassword: Boolean);
+    property Value: string read GetValue;
+  end;
+
+  TExportOptionsForm = class(TForm)
+  private
+    FTitleLabel, FWarningLabel: TLabel;
+    FToggle: TToggleSwitch;
+    FCancelBtn, FExportBtn: TFlatButton;
+    procedure OKClicked(Sender: TObject);
+    procedure CancelClicked(Sender: TObject);
+  public
+    constructor Create(AOwner: TComponent);
+  end;
+
+function DialogOwner: TComponent;
+begin
+  if Screen.ActiveCustomForm <> nil then
+    Result := Screen.ActiveCustomForm
+  else
+    Result := Application.MainForm;
+end;
+
+procedure StyleLabel(ALabel: TLabel; ASize: Double; ABold: Boolean; AColor: TColor; AWidth: Integer);
+begin
+  ALabel.ParentFont := False;
+  ALabel.Transparent := False;
+  ALabel.Color := Palette.Back;
+  ALabel.Font.Name := UiFontName;
+  ALabel.Font.Size := Round(ASize * GuiScale);
+  ALabel.Font.Bold := ABold;
+  ALabel.Font.Color := AColor;
+  ALabel.AutoSize := False;
+  ALabel.Width := AWidth;
+end;
+
+function CenterForm(AForm: TForm; AWidth, AHeight: Integer): Boolean;
+begin
+  AForm.ClientWidth := AWidth;
+  AForm.ClientHeight := AHeight;
+  AForm.Position := poOwnerFormCenter;
+  AForm.ShowInTaskBar := stNever;
+  Result := True;
+end;
+
+{ TMessageForm }
+
+constructor TMessageForm.Create(AOwner: TComponent; AKind: TDialogKind; const ATitle, AMessage, AConfirmText: string; ADanger: Boolean);
+var
+  P: TThemePalette;
+  ConfirmText: string;
+begin
+  inherited CreateNew(AOwner);
+  P := Palette;
+  FKind := AKind;
+  BorderStyle := bsDialog;
+  BorderIcons := [biSystemMenu];
+  Caption := ATitle;
+  Color := P.Back;
+  Position := poOwnerFormCenter;
+  ShowInTaskBar := stNever;
+  KeyPreview := True;
+  Font.Name := UiFontName;
+  Font.Size := Round(10 * GuiScale);
+  ClientWidth := Px(480);
+  ClientHeight := Px(238);
+  FTitleLabel := TLabel.Create(Self);
+  FTitleLabel.Parent := Self;
+  FTitleLabel.Caption := ATitle;
+  StyleLabel(FTitleLabel, 16, True, P.Text, Px(420));
+  FTitleLabel.SetBounds(Px(28), Px(22), Px(424), Px(32));
+  FMessageLabel := TLabel.Create(Self);
+  FMessageLabel.Parent := Self;
+  FMessageLabel.Caption := AMessage;
+  StyleLabel(FMessageLabel, 10, False, P.Text, Px(424));
+  FMessageLabel.WordWrap := True;
+  FMessageLabel.SetBounds(Px(28), Px(62), Px(424), Px(112));
+  if AKind = dkError then
+    FMessageLabel.Font.Color := P.Text;
+  FCancelBtn := TFlatButton.Create(Self);
+  FCancelBtn.Parent := Self;
+  FCancelBtn.Caption := 'Cancel';
+  FCancelBtn.ButtonStyle := fbsSecondary;
+  FCancelBtn.Width := Px(104);
+  FCancelBtn.Height := Px(38);
+  FCancelBtn.OnClick := @CancelClicked;
+  FCancelBtn.Visible := AKind = dkConfirm;
+  FCancelBtn.SetBounds(Px(238), Px(188), Px(104), Px(38));
+  FOkBtn := TFlatButton.Create(Self);
+  FOkBtn.Parent := Self;
+  ConfirmText := AConfirmText;
+  if ConfirmText = '' then
+  begin
+    if AKind = dkConfirm then
+      ConfirmText := 'OK'
+    else
+      ConfirmText := 'OK';
+  end;
+  FOkBtn.Caption := ConfirmText;
+  if AKind = dkConfirm then
+    FOkBtn.ButtonStyle := fbsPrimary
+  else
+    FOkBtn.ButtonStyle := fbsPrimary;
+  if ADanger then
+    FOkBtn.ButtonStyle := fbsDanger;
+  FOkBtn.Icon := fiNone;
+  FOkBtn.Width := Px(104);
+  FOkBtn.Height := Px(38);
+  FOkBtn.OnClick := @OKClicked;
+  FOkBtn.SetBounds(Px(350), Px(188), Px(104), Px(38));
+  if AKind <> dkConfirm then
+  begin
+    FCancelBtn.Visible := False;
+    FOkBtn.SetBounds(Px(350), Px(188), Px(104), Px(38));
+  end;
+  CenterForm(Self, Px(480), Px(238));
+end;
+
+procedure TMessageForm.OKClicked(Sender: TObject);
+begin
+  ModalResult := mrOk;
+end;
+
+procedure TMessageForm.CancelClicked(Sender: TObject);
+begin
+  ModalResult := mrCancel;
+end;
+
+procedure TMessageForm.KeyDown(var Key: Word; Shift: TShiftState);
+begin
+  inherited KeyDown(Key, Shift);
+  if Key = VK_ESCAPE then
+  begin
+    Key := 0;
+    ModalResult := mrCancel;
+  end
+  else if Key = VK_RETURN then
+  begin
+    Key := 0;
+    ModalResult := mrOk;
+  end;
+end;
+
+{ TInputForm }
+
+constructor TInputForm.Create(AOwner: TComponent; const ATitle, APrompt, AInitialValue, AConfirmText: string; APassword: Boolean);
+var
+  P: TThemePalette;
+begin
+  inherited CreateNew(AOwner);
+  P := Palette;
+  BorderStyle := bsDialog;
+  BorderIcons := [biSystemMenu];
+  Caption := ATitle;
+  Color := P.Back;
+  Position := poOwnerFormCenter;
+  ShowInTaskBar := stNever;
+  KeyPreview := True;
+  Font.Name := UiFontName;
+  Font.Size := Round(10 * GuiScale);
+  ClientWidth := Px(480);
+  ClientHeight := Px(232);
+  FTitleLabel := TLabel.Create(Self);
+  FTitleLabel.Parent := Self;
+  FTitleLabel.Caption := ATitle;
+  StyleLabel(FTitleLabel, 16, True, P.Text, Px(424));
+  FTitleLabel.SetBounds(Px(28), Px(22), Px(424), Px(32));
+  FPromptLabel := TLabel.Create(Self);
+  FPromptLabel.Parent := Self;
+  FPromptLabel.Caption := APrompt;
+  StyleLabel(FPromptLabel, 10, False, P.TextMuted, Px(424));
+  FPromptLabel.WordWrap := True;
+  FPromptLabel.SetBounds(Px(28), Px(62), Px(424), Px(42));
+  FEdit := TThemedEdit.Create(Self);
+  FEdit.Parent := Self;
+  FEdit.SetBounds(Px(28), Px(110), Px(424), Px(40));
+  FEdit.Text := AInitialValue;
+  FEdit.Placeholder := '';
+  if APassword then
+    FEdit.PasswordChar := '*';
+  FEdit.Edit.OnKeyDown := @EditKeyDown;
+  FCancelBtn := TFlatButton.Create(Self);
+  FCancelBtn.Parent := Self;
+  FCancelBtn.Caption := 'Cancel';
+  FCancelBtn.ButtonStyle := fbsSecondary;
+  FCancelBtn.OnClick := @CancelClicked;
+  FCancelBtn.SetBounds(Px(250), Px(174), Px(104), Px(38));
+  FOkBtn := TFlatButton.Create(Self);
+  FOkBtn.Parent := Self;
+  FOkBtn.Caption := AConfirmText;
+  if FOkBtn.Caption = '' then
+    FOkBtn.Caption := 'OK';
+  FOkBtn.ButtonStyle := fbsPrimary;
+  FOkBtn.OnClick := @OKClicked;
+  FOkBtn.SetBounds(Px(362), Px(174), Px(104), Px(38));
+  CenterForm(Self, Px(480), Px(232));
+end;
+
+function TInputForm.GetValue: string;
+begin
+  Result := FEdit.Text;
+end;
+
+procedure TInputForm.OKClicked(Sender: TObject);
+begin
+  ModalResult := mrOk;
+end;
+
+procedure TInputForm.CancelClicked(Sender: TObject);
+begin
+  ModalResult := mrCancel;
+end;
+
+procedure TInputForm.EditKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  if Key = VK_RETURN then
+  begin
+    Key := 0;
+    ModalResult := mrOk;
+  end;
+end;
+
+procedure TInputForm.KeyDown(var Key: Word; Shift: TShiftState);
+begin
+  inherited KeyDown(Key, Shift);
+  if Key = VK_ESCAPE then
+  begin
+    Key := 0;
+    ModalResult := mrCancel;
+  end;
+end;
+
+{ TExportOptionsForm }
+
+constructor TExportOptionsForm.Create(AOwner: TComponent);
+var
+  P: TThemePalette;
+begin
+  inherited CreateNew(AOwner);
+  P := Palette;
+  BorderStyle := bsDialog;
+  BorderIcons := [biSystemMenu];
+  Caption := 'Export sites';
+  Color := P.Back;
+  Position := poOwnerFormCenter;
+  ShowInTaskBar := stNever;
+  Font.Name := UiFontName;
+  Font.Size := Round(10 * GuiScale);
+  ClientWidth := Px(500);
+  ClientHeight := Px(250);
+  FTitleLabel := TLabel.Create(Self);
+  FTitleLabel.Parent := Self;
+  FTitleLabel.Caption := 'Export sites';
+  StyleLabel(FTitleLabel, 16, True, P.Text, Px(444));
+  FTitleLabel.SetBounds(Px(28), Px(22), Px(444), Px(32));
+  FWarningLabel := TLabel.Create(Self);
+  FWarningLabel.Parent := Self;
+  FWarningLabel.Caption := 'Passwords are left out by default. Including them writes readable passwords into the exported JSON file.';
+  StyleLabel(FWarningLabel, 10, False, P.TextMuted, Px(444));
+  FWarningLabel.WordWrap := True;
+  FWarningLabel.SetBounds(Px(28), Px(62), Px(444), Px(64));
+  FToggle := TToggleSwitch.Create(Self);
+  FToggle.Parent := Self;
+  FToggle.Caption := 'Include passwords (plain text)';
+  FToggle.ShowCaption := True;
+  FToggle.Checked := False;
+  FToggle.SetBounds(Px(28), Px(132), Px(380), Px(28));
+  FCancelBtn := TFlatButton.Create(Self);
+  FCancelBtn.Parent := Self;
+  FCancelBtn.Caption := 'Cancel';
+  FCancelBtn.ButtonStyle := fbsSecondary;
+  FCancelBtn.OnClick := @CancelClicked;
+  FCancelBtn.SetBounds(Px(266), Px(192), Px(104), Px(38));
+  FExportBtn := TFlatButton.Create(Self);
+  FExportBtn.Parent := Self;
+  FExportBtn.Caption := 'Export';
+  FExportBtn.ButtonStyle := fbsPrimary;
+  FExportBtn.OnClick := @OKClicked;
+  FExportBtn.SetBounds(Px(378), Px(192), Px(104), Px(38));
+  CenterForm(Self, Px(500), Px(250));
+end;
+
+procedure TExportOptionsForm.OKClicked(Sender: TObject);
+begin
+  ModalResult := mrOk;
+end;
+
+procedure TExportOptionsForm.CancelClicked(Sender: TObject);
+begin
+  ModalResult := mrCancel;
+end;
+
+function ConfirmDialog(const ATitle, AMessage, AConfirmText: string; ADanger: Boolean): Boolean;
+var
+  F: TMessageForm;
+begin
+  F := TMessageForm.Create(DialogOwner, dkConfirm, ATitle, AMessage, AConfirmText, ADanger);
+  try
+    Result := F.ShowModal = mrOk;
+  finally
+    F.Free;
+  end;
+end;
+
+procedure ShowErrorDialog(const ATitle, AMessage: string);
+var
+  F: TMessageForm;
+begin
+  F := TMessageForm.Create(DialogOwner, dkError, ATitle, AMessage, 'OK', False);
+  try
+    F.ShowModal;
+  finally
+    F.Free;
+  end;
+end;
+
+procedure ShowInfoDialog(const ATitle, AMessage: string);
+var
+  F: TMessageForm;
+begin
+  F := TMessageForm.Create(DialogOwner, dkInfo, ATitle, AMessage, 'OK', False);
+  try
+    F.ShowModal;
+  finally
+    F.Free;
+  end;
+end;
+
+function InputDialog(const ATitle, APrompt, AInitialValue, AConfirmText: string;
+  out AValue: string; APassword: Boolean): Boolean;
+var
+  F: TInputForm;
+begin
+  AValue := '';
+  F := TInputForm.Create(DialogOwner, ATitle, APrompt, AInitialValue, AConfirmText, APassword);
+  try
+    Result := F.ShowModal = mrOk;
+    if Result then
+      AValue := F.Value;
+  finally
+    F.Free;
+  end;
+end;
+
+function ExportOptionsDialog(out AIncludePasswords: Boolean): Boolean;
+var
+  F: TExportOptionsForm;
+begin
+  AIncludePasswords := False;
+  F := TExportOptionsForm.Create(DialogOwner);
+  try
+    Result := F.ShowModal = mrOk;
+    if Result then
+      AIncludePasswords := F.FToggle.Checked;
+  finally
+    F.Free;
+  end;
+end;
+
+end.

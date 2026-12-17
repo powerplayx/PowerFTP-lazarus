@@ -1,0 +1,16 @@
+# Build output
+lib/
+PowerFTP.res
+*.o
+*.ppu
+*.or
+*.compiled
+*.rsj
+*.res
+
+# Local reference checkout and temporary test data
+reference/
+tests/_ftp_root/
+tests/_mock_*.pem
+tests/_mock_*.log
+tests/_mock_*.pid

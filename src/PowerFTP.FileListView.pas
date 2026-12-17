@@ -1,0 +1,1261 @@
+unit PowerFTP.FileListView;
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  Classes, SysUtils, Types, Graphics, Controls, Forms, ExtCtrls, Math, LCLType,
+  PowerFTP.Theme, PowerFTP.Controls, PowerFTP.Types;
+
+type
+  TFileColumn = (fcName, fcExtension, fcPermission, fcOwner, fcSize, fcModified);
+
+  TFileViewItemEvent = procedure(Entry: TFileEntry) of object;
+  TFileViewColumnEvent = procedure(Column: TFileColumn) of object;
+  TFileViewContextEvent = procedure(Entry: TFileEntry; ScreenX, ScreenY: Integer) of object;
+  TFileViewNotify = procedure of object;
+
+  TFileListView = class(TCustomControl)
+  private
+    FItems: TList;
+    FShowRemoteColumns: Boolean;
+    FSortColumn: TFileColumn;
+    FSortAscending: Boolean;
+    FSelectedIndex: Integer;
+    FHotIndex: Integer;
+    FScrollY: Integer;
+    FScrollX: Integer;
+    FEmptyTitle: string;
+    FEmptyDetail: string;
+    FOnItemActivate: TFileViewItemEvent;
+    FOnSortRequest: TFileViewColumnEvent;
+    FOnContextMenu: TFileViewContextEvent;
+    FOnSelectionChanged: TFileViewNotify;
+    FOnTreeRequest: TFileViewNotify;
+    FManualColumns: Boolean;
+    FColumnWidths: array[TFileColumn] of Integer;
+    FColumns: array[0..5] of TFileColumn;
+    FColumnCount: Integer;
+    FColumnLefts: array[0..5] of Integer;
+    FColumnRights: array[0..5] of Integer;
+    FCheckWidth: Integer;
+    FHeaderHeight: Integer;
+    FRowHeight: Integer;
+    FScrollWidth: Integer;
+    FHScrollHeight: Integer;
+    FContentWidth: Integer;
+    FTotalWidth: Integer;
+    FHScrollVisible: Boolean;
+    FVScrollVisible: Boolean;
+    FMaxHScroll: Integer;
+    FMaxVScroll: Integer;
+    FBodyTop: Integer;
+    FBodyBottom: Integer;
+    FLongTimer: TTimer;
+    FPressIndex: Integer;
+    FPressX: Integer;
+    FPressY: Integer;
+    FMouseIsDown: Boolean;
+    FDragMode: Integer;
+    FResizeColumn: TFileColumn;
+    FResizeStartX: Integer;
+    FResizeStartWidth: Integer;
+    FScrollDragStart: Integer;
+    FScrollDragOffset: Integer;
+    FLastClickTick: QWord;
+    FLastClickIndex: Integer;
+    procedure LongPressTimer(Sender: TObject);
+    procedure NotifySelection;
+    procedure DrawCheckBox(const R: TRect; State: Integer; const P: TThemePalette; ARow: Boolean);
+    procedure DrawEntryCell(E: TFileEntry; AColumn: TFileColumn; const R: TRect;
+      const P: TThemePalette; AX: Integer; ASelected: Boolean);
+    procedure DrawFolderGlyph(AX, AY, ASize: Integer; AColor: TColor);
+    procedure DrawFileGlyph(AX, AY, ASize: Integer; AColor: TColor);
+    procedure DrawScrollbars(const P: TThemePalette; VTrackTop, VTrackH, VThumbTop, VThumbH: Integer);
+    procedure DrawHScrollbar(const P: TThemePalette; HTrackW, HThumbLeft, HThumbW: Integer);
+  protected
+    procedure Paint; override;
+    procedure Resize; override;
+    procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
+    procedure MouseMove(Shift: TShiftState; X, Y: Integer); override;
+    procedure MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
+    procedure MouseLeave; override;
+    procedure KeyDown(var Key: Word; Shift: TShiftState); override;
+    function DoMouseWheel(Shift: TShiftState; WheelDelta: Integer; MousePos: TPoint): Boolean; override;
+  public
+    constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
+    procedure ApplyTheme;
+    procedure SetShowRemoteColumns(const Value: Boolean);
+    procedure SetSort(const AColumn: TFileColumn; AAscending: Boolean);
+    procedure SetEmptyTitle(const Value: string);
+    procedure SetEmptyDetail(const Value: string);
+    procedure SetSelectedIndexInternal(Value: Integer; DoNotify: Boolean = True);
+    procedure SetItems(AItems: TList);
+    procedure SetColumnWidth(AColumn: TFileColumn; AWidth: Integer);
+    procedure ResetScroll;
+    procedure EnsureSelectedVisible;
+    procedure SetSelectedEntry(Entry: TFileEntry);
+    function SelectedEntry: TFileEntry;
+    procedure GetActionEntries(AOut: TList);
+    procedure SelectAllVisible;
+    procedure UnselectAllVisible;
+    procedure ReverseSelection;
+    procedure CheckAllVisible;
+    procedure ClearAllChecks;
+    function CheckedCount: Integer;
+    function AllCheckedState: Integer;
+    property Items: TList read FItems;
+    property ShowRemoteColumns: Boolean read FShowRemoteColumns write SetShowRemoteColumns;
+    property SortColumn: TFileColumn read FSortColumn;
+    property SortAscending: Boolean read FSortAscending;
+    property SelectedIndex: Integer read FSelectedIndex;
+    property EmptyTitle: string read FEmptyTitle write SetEmptyTitle;
+    property EmptyDetail: string read FEmptyDetail write SetEmptyDetail;
+    property OnItemActivate: TFileViewItemEvent read FOnItemActivate write FOnItemActivate;
+    property OnSortRequest: TFileViewColumnEvent read FOnSortRequest write FOnSortRequest;
+    property OnContextMenu: TFileViewContextEvent read FOnContextMenu write FOnContextMenu;
+    property OnSelectionChanged: TFileViewNotify read FOnSelectionChanged write FOnSelectionChanged;
+    property OnTreeRequest: TFileViewNotify read FOnTreeRequest write FOnTreeRequest;
+  end;
+
+implementation
+
+const
+  BaseColumnWidths: array[TFileColumn] of Integer =
+    (135, 96, 88, 52, 54, 98);
+
+constructor TFileListView.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  ParentFont := True;
+  TabStop := True;
+  DoubleBuffered := True;
+  ControlStyle := ControlStyle + [csOpaque];
+  FItems := TList.Create;
+  FShowRemoteColumns := False;
+  FSortColumn := fcName;
+  FSortAscending := True;
+  FSelectedIndex := -1;
+  FHotIndex := -1;
+  FScrollY := 0;
+  FScrollX := 0;
+  FEmptyTitle := '';
+  FEmptyDetail := '';
+  FColumnWidths[fcName] := BaseColumnWidths[fcName];
+  FColumnWidths[fcExtension] := BaseColumnWidths[fcExtension];
+  FColumnWidths[fcPermission] := BaseColumnWidths[fcPermission];
+  FColumnWidths[fcOwner] := BaseColumnWidths[fcOwner];
+  FColumnWidths[fcSize] := BaseColumnWidths[fcSize];
+  FColumnWidths[fcModified] := BaseColumnWidths[fcModified];
+  FCheckWidth := Px(40);
+  FHeaderHeight := Px(38);
+  FRowHeight := Px(46);
+  FScrollWidth := Px(14);
+  FHScrollHeight := Px(14);
+  FLongTimer := TTimer.Create(Self);
+  FLongTimer.Interval := 550;
+  FLongTimer.Enabled := False;
+  FLongTimer.OnTimer := @LongPressTimer;
+  FLastClickIndex := -1;
+  FPressIndex := -1;
+  FDragMode := 0;
+end;
+
+destructor TFileListView.Destroy;
+begin
+  FItems.Free;
+  inherited Destroy;
+end;
+
+procedure TFileListView.ApplyTheme;
+begin
+  Invalidate;
+end;
+
+procedure TFileListView.SetShowRemoteColumns(const Value: Boolean);
+begin
+  if FShowRemoteColumns <> Value then
+  begin
+    FShowRemoteColumns := Value;
+    Invalidate;
+  end;
+end;
+
+procedure TFileListView.SetSort(const AColumn: TFileColumn; AAscending: Boolean);
+begin
+  FSortColumn := AColumn;
+  FSortAscending := AAscending;
+  Invalidate;
+end;
+
+procedure TFileListView.SetEmptyTitle(const Value: string);
+begin
+  if FEmptyTitle <> Value then
+  begin
+    FEmptyTitle := Value;
+    Invalidate;
+  end;
+end;
+
+procedure TFileListView.SetEmptyDetail(const Value: string);
+begin
+  if FEmptyDetail <> Value then
+  begin
+    FEmptyDetail := Value;
+    Invalidate;
+  end;
+end;
+
+procedure TFileListView.SetItems(AItems: TList);
+var
+  I: Integer;
+begin
+  FItems.Clear;
+  if AItems <> nil then
+    for I := 0 to AItems.Count - 1 do
+      FItems.Add(AItems[I]);
+  if FSelectedIndex >= FItems.Count then
+    FSelectedIndex := FItems.Count - 1;
+  FHotIndex := -1;
+  FScrollY := 0;
+  FScrollX := 0;
+  Invalidate;
+end;
+
+procedure TFileListView.SetColumnWidth(AColumn: TFileColumn; AWidth: Integer);
+begin
+  FManualColumns := True;
+  FColumnWidths[AColumn] := Max(Px(40), AWidth);
+  Invalidate;
+end;
+
+procedure TFileListView.ResetScroll;
+begin
+  FScrollX := 0;
+  FScrollY := 0;
+  Invalidate;
+end;
+
+procedure TFileListView.SetSelectedIndexInternal(Value: Integer; DoNotify: Boolean);
+begin
+  if Value < -1 then
+    Value := -1;
+  if Value >= FItems.Count then
+    Value := FItems.Count - 1;
+  if FSelectedIndex <> Value then
+  begin
+    FSelectedIndex := Value;
+    Invalidate;
+    if DoNotify then
+      NotifySelection;
+  end;
+end;
+
+procedure TFileListView.NotifySelection;
+begin
+  if Assigned(FOnSelectionChanged) then
+    FOnSelectionChanged;
+end;
+
+function TFileListView.SelectedEntry: TFileEntry;
+begin
+  if (FSelectedIndex >= 0) and (FSelectedIndex < FItems.Count) then
+    Result := TFileEntry(FItems[FSelectedIndex])
+  else
+    Result := nil;
+end;
+
+procedure TFileListView.SetSelectedEntry(Entry: TFileEntry);
+var
+  I: Integer;
+begin
+  for I := 0 to FItems.Count - 1 do
+    if TFileEntry(FItems[I]) = Entry then
+    begin
+      SetSelectedIndexInternal(I);
+      Exit;
+    end;
+  SetSelectedIndexInternal(-1);
+end;
+
+procedure TFileListView.EnsureSelectedVisible;
+var
+  Y: Integer;
+Begin
+  if FSelectedIndex < 0 then
+    Exit;
+  Y := FSelectedIndex * FRowHeight;
+  if Y < FScrollY then
+    FScrollY := Y
+  else if Y + FRowHeight > FScrollY + (FBodyBottom - FBodyTop) then
+    FScrollY := Y + FRowHeight - (FBodyBottom - FBodyTop);
+  if FScrollY < 0 then
+    FScrollY := 0;
+  if FScrollY > FMaxVScroll then
+    FScrollY := FMaxVScroll;
+end;
+
+procedure TFileListView.GetActionEntries(AOut: TList);
+var
+  I: Integer;
+  AnyChecked: Boolean;
+begin
+  if AOut = nil then
+    Exit;
+  AnyChecked := False;
+  for I := 0 to FItems.Count - 1 do
+    if TFileEntry(FItems[I]).Checked then
+    begin
+      AOut.Add(FItems[I]);
+      AnyChecked := True;
+    end;
+  if (not AnyChecked) and (FSelectedIndex >= 0) and (FSelectedIndex < FItems.Count) then
+    AOut.Add(FItems[FSelectedIndex]);
+end;
+
+procedure TFileListView.SelectAllVisible;
+var
+  I: Integer;
+begin
+  for I := 0 to FItems.Count - 1 do
+    TFileEntry(FItems[I]).Checked := True;
+  Invalidate;
+  NotifySelection;
+end;
+
+procedure TFileListView.UnselectAllVisible;
+var
+  I: Integer;
+begin
+  for I := 0 to FItems.Count - 1 do
+    TFileEntry(FItems[I]).Checked := False;
+  FSelectedIndex := -1;
+  Invalidate;
+  NotifySelection;
+end;
+
+procedure TFileListView.ReverseSelection;
+var
+  I: Integer;
+  AnyChecked: Boolean;
+begin
+  AnyChecked := False;
+  for I := 0 to FItems.Count - 1 do
+    if TFileEntry(FItems[I]).Checked then
+    begin
+      AnyChecked := True;
+      Break;
+    end;
+  if (not AnyChecked) and (FSelectedIndex >= 0) and (FSelectedIndex < FItems.Count) then
+    TFileEntry(FItems[FSelectedIndex]).Checked := True;
+  for I := 0 to FItems.Count - 1 do
+    TFileEntry(FItems[I]).Checked := not TFileEntry(FItems[I]).Checked;
+  FSelectedIndex := -1;
+  Invalidate;
+  NotifySelection;
+end;
+
+procedure TFileListView.CheckAllVisible;
+begin
+  SelectAllVisible;
+end;
+
+procedure TFileListView.ClearAllChecks;
+begin
+  UnselectAllVisible;
+end;
+
+function TFileListView.CheckedCount: Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to FItems.Count - 1 do
+    if TFileEntry(FItems[I]).Checked then
+      Inc(Result);
+end;
+
+function TFileListView.AllCheckedState: Integer;
+var
+  I, Count: Integer;
+begin
+  if FItems.Count = 0 then
+    Exit(0);
+  Count := CheckedCount;
+  if Count = 0 then
+    Result := 0
+  else if Count = FItems.Count then
+    Result := 1
+  else
+    Result := 2;
+end;
+
+procedure TFileListView.Resize;
+begin
+  inherited Resize;
+  Invalidate;
+end;
+
+procedure TFileListView.LongPressTimer(Sender: TObject);
+var
+  P: TPoint;
+  E: TFileEntry;
+begin
+  FLongTimer.Enabled := False;
+  if (not FMouseIsDown) or (FPressIndex < 0) or (FPressIndex >= FItems.Count) then
+    Exit;
+  E := TFileEntry(FItems[FPressIndex]);
+  if Assigned(FOnContextMenu) then
+  begin
+    P := ClientToScreen(Point(FPressX, FPressY));
+    FOnContextMenu(E, P.X, P.Y);
+  end;
+end;
+
+procedure TFileListView.Paint;
+var
+  P: TThemePalette;
+  Bg, ListBg, BorderColor: TColor;
+  R, BodyR, HeaderR, RowR, ClipR, TextR: TRect;
+  I, J, Y, VisibleRows, Col: Integer;
+  E: TFileEntry;
+  SortArrow: string;
+  ChkState: Integer;
+  ColW, X, TxtX: Integer;
+  HeaderText: string;
+  AnyChecked: Boolean;
+  VThumbTop, VThumbH, VTrackTop, VTrackH, HThumbLeft, HThumbW, HTrackW: Integer;
+  ContentClip: TRect;
+begin
+  P := Palette;
+  if Parent <> nil then
+    Bg := Parent.Color
+  else
+    Bg := P.Back;
+
+  // Layout pass: choose displayed columns and widths.
+  if FShowRemoteColumns then
+  begin
+    FColumns[0] := fcName; FColumns[1] := fcExtension; FColumns[2] := fcPermission;
+    FColumns[3] := fcOwner; FColumns[4] := fcSize; FColumns[5] := fcModified;
+    FColumnCount := 6;
+  end
+  else
+  begin
+    FColumns[0] := fcName; FColumns[1] := fcExtension; FColumns[2] := fcSize;
+    FColumns[3] := fcModified;
+    FColumnCount := 4;
+  end;
+  FCheckWidth := Px(40);
+  FHeaderHeight := Px(38);
+  FRowHeight := Px(46);
+  FScrollWidth := Px(14);
+  FHScrollHeight := Px(14);
+  FContentWidth := Max(1, ClientWidth - FScrollWidth);
+  if not FManualColumns then
+  begin
+    FColumnWidths[fcName] := Px(BaseColumnWidths[fcName]);
+    FColumnWidths[fcExtension] := Px(BaseColumnWidths[fcExtension]);
+    FColumnWidths[fcPermission] := Px(BaseColumnWidths[fcPermission]);
+    FColumnWidths[fcOwner] := Px(BaseColumnWidths[fcOwner]);
+    FColumnWidths[fcSize] := Px(BaseColumnWidths[fcSize]);
+    FColumnWidths[fcModified] := Px(BaseColumnWidths[fcModified]);
+  end;
+  FTotalWidth := FCheckWidth;
+  for I := 0 to FColumnCount - 1 do
+    Inc(FTotalWidth, FColumnWidths[FColumns[I]]);
+  if (not FManualColumns) and (FTotalWidth < FContentWidth) then
+    Inc(FColumnWidths[fcName], FContentWidth - FTotalWidth);
+  FTotalWidth := FCheckWidth;
+  for I := 0 to FColumnCount - 1 do
+    Inc(FTotalWidth, FColumnWidths[FColumns[I]]);
+  FHScrollVisible := FTotalWidth > FContentWidth;
+  if FHScrollVisible then
+    FMaxHScroll := FTotalWidth - FContentWidth
+  else
+    FMaxHScroll := 0;
+  if FScrollX > FMaxHScroll then
+    FScrollX := FMaxHScroll;
+  if FScrollX < 0 then
+    FScrollX := 0;
+
+  FBodyTop := FHeaderHeight;
+  if FHScrollVisible then
+    FBodyBottom := ClientHeight - FHScrollHeight
+  else
+    FBodyBottom := ClientHeight;
+  if FBodyBottom < FBodyTop then
+    FBodyBottom := FBodyTop;
+
+  if FItems.Count > 0 then
+    FMaxVScroll := Max(0, FItems.Count * FRowHeight - (FBodyBottom - FBodyTop))
+  else
+    FMaxVScroll := 0;
+  if FScrollY > FMaxVScroll then
+    FScrollY := FMaxVScroll;
+  if FScrollY < 0 then
+    FScrollY := 0;
+  FVScrollVisible := FMaxVScroll > 0;
+
+  // Draw the rounded list surface and border.
+  Canvas.Brush.Style := bsSolid;
+  Canvas.Brush.Color := Bg;
+  Canvas.FillRect(Rect(0, 0, ClientWidth, ClientHeight));
+  ListBg := P.Surface2;
+  BorderColor := P.ListBorder;
+  if Focused then
+  begin
+    ListBg := P.Surface2;
+    BorderColor := P.Accent;
+  end;
+  FillRounded(Canvas, Rect(0, 0, ClientWidth, ClientHeight), Px(9), ListBg, BorderColor, IfThen(Focused, 2, 1));
+
+  // Build column left/right positions.
+  X := FCheckWidth - FScrollX;
+  for I := 0 to FColumnCount - 1 do
+  begin
+    FColumnLefts[I] := X;
+    FColumnRights[I] := X + FColumnWidths[FColumns[I]];
+    Inc(X, FColumnWidths[FColumns[I]]);
+  end;
+
+  BodyR := Rect(0, FBodyTop, FContentWidth, FBodyBottom);
+  HeaderR := Rect(0, 0, FContentWidth, FHeaderHeight);
+
+  // Header background.
+  Canvas.Brush.Style := bsSolid;
+  Canvas.Brush.Color := P.Surface2;
+  Canvas.FillRect(Rect(Px(1), Px(1), FContentWidth - Px(1), FHeaderHeight));
+  // Subtle line under the header.
+  if FItems.Count > 0 then
+  begin
+    Canvas.Pen.Style := psSolid;
+    Canvas.Pen.Color := P.Border;
+    Canvas.Pen.Width := 1;
+    Canvas.Line(Px(8), FHeaderHeight - 1, FContentWidth - Px(8), FHeaderHeight - 1);
+  end;
+
+  // Header checkbox.
+  ChkState := AllCheckedState;
+  if FItems.Count = 0 then
+    ChkState := 0;
+  DrawCheckBox(Rect(Px(10), (FHeaderHeight - Px(22)) div 2, Px(32), (FHeaderHeight + Px(22)) div 2), ChkState, P, False);
+
+  // Header column captions, clipped like row columns.
+  ContentClip := Rect(FCheckWidth, 0, FContentWidth, FHeaderHeight);
+  Canvas.ClipRect := ContentClip;
+  for I := 0 to FColumnCount - 1 do
+  begin
+    Col := Ord(FColumns[I]);
+    case FColumns[I] of
+      fcName: HeaderText := 'Name';
+      fcExtension: HeaderText := 'File Extension';
+      fcPermission: HeaderText := 'Permission';
+      fcOwner: HeaderText := 'Owner';
+      fcSize: HeaderText := 'Size';
+      fcModified: HeaderText := 'Modified';
+    else
+      HeaderText := '';
+    end;
+    Canvas.Brush.Style := bsClear;
+    Canvas.Font.Name := UiFontName;
+    Canvas.Font.Size := Round(Max(7.0, 8.0 * GuiScale));
+    Canvas.Font.Bold := True;
+    Canvas.Font.Color := P.TextMuted;
+    TxtX := FColumnLefts[I] + Px(8);
+    TextR := Rect(TxtX, 0, FColumnRights[I] - Px(4), FHeaderHeight);
+    Canvas.TextOut(TextR.Left, (FHeaderHeight - Canvas.TextHeight(HeaderText)) div 2,
+      FitText(Canvas, HeaderText, Max(Px(10), TextR.Right - TextR.Left)));
+    if (FColumns[I] = FSortColumn) and (I = 0) then
+    begin
+      SortArrow := '▲';
+      if not FSortAscending then
+        SortArrow := '▼';
+      Canvas.Font.Size := Round(Max(6.5, 7.5 * GuiScale));
+      Canvas.Font.Color := P.Accent;
+      Canvas.TextOut(TextR.Left + Canvas.TextWidth('Name') + Px(5),
+        (FHeaderHeight - Canvas.TextHeight(SortArrow)) div 2, SortArrow);
+    end
+    else if FColumns[I] = FSortColumn then
+    begin
+      SortArrow := '▲';
+      if not FSortAscending then
+        SortArrow := '▼';
+      Canvas.Font.Size := Round(Max(6.5, 7.5 * GuiScale));
+      Canvas.Font.Color := P.Accent;
+      Canvas.TextOut(Min(TextR.Right - Canvas.TextWidth(SortArrow) - Px(2),
+        TextR.Left + Canvas.TextWidth(HeaderText) + Px(5)),
+        (FHeaderHeight - Canvas.TextHeight(SortArrow)) div 2, SortArrow);
+    end;
+  end;
+  Canvas.ClipRect := Rect(0, 0, ClientWidth, ClientHeight);
+
+  // Body background and rows.
+  Canvas.Brush.Style := bsSolid;
+  Canvas.Brush.Color := P.Surface2;
+  Canvas.FillRect(BodyR);
+  if FItems.Count = 0 then
+  begin
+    Canvas.Brush.Style := bsClear;
+    Canvas.Font.Name := UiFontName;
+    Canvas.Font.Size := Round(Max(9.0, 12.0 * GuiScale));
+    Canvas.Font.Bold := True;
+    Canvas.Font.Color := P.Text;
+    if FEmptyTitle = '' then
+      FEmptyTitle := 'This folder is empty';
+    Canvas.TextOut((ClientWidth - Canvas.TextWidth(FEmptyTitle)) div 2,
+      FBodyTop + Max(Px(30), (FBodyBottom - FBodyTop - Px(36)) div 2), FEmptyTitle);
+    Canvas.Font.Size := Round(Max(7.5, 9.0 * GuiScale));
+    Canvas.Font.Bold := False;
+    Canvas.Font.Color := P.TextMuted;
+    if FEmptyDetail <> '' then
+      Canvas.TextOut((ClientWidth - Canvas.TextWidth(FEmptyDetail)) div 2,
+        FBodyTop + Max(Px(54), (FBodyBottom - FBodyTop - Px(36)) div 2 + Px(24)), FEmptyDetail);
+  end
+  else
+  begin
+    Canvas.ClipRect := BodyR;
+    // Rows.
+    for I := 0 to FItems.Count - 1 do
+    begin
+      Y := FBodyTop + I * FRowHeight - FScrollY;
+      if Y + FRowHeight <= FBodyTop then
+        Continue;
+      if Y >= FBodyBottom then
+        Break;
+      E := TFileEntry(FItems[I]);
+      RowR := Rect(0, Y, FContentWidth, Y + FRowHeight);
+      if I = FSelectedIndex then
+      begin
+        Canvas.Brush.Style := bsSolid;
+        Canvas.Brush.Color := P.Selection;
+        Canvas.FillRect(Rect(Px(2), Y + Px(1), FContentWidth - Px(2), Y + FRowHeight - Px(1)));
+      end
+      else if I = FHotIndex then
+      begin
+        Canvas.Brush.Style := bsSolid;
+        Canvas.Brush.Color := P.Hover;
+        Canvas.FillRect(Rect(Px(2), Y + Px(1), FContentWidth - Px(2), Y + FRowHeight - Px(1)));
+      end;
+
+      // Column content clipped to the scrolling area.
+      Canvas.ClipRect := Rect(FCheckWidth, FBodyTop, FContentWidth, FBodyBottom);
+      for J := 0 to FColumnCount - 1 do
+      begin
+        ColW := FColumnRights[J] - FColumnLefts[J];
+        TextR := Rect(FColumnLefts[J], Y, FColumnRights[J], Y + FRowHeight);
+        DrawEntryCell(E, FColumns[J], TextR, P, FColumnLefts[J] + Px(8), I = FSelectedIndex);
+      end;
+
+      // Checkbox remains pinned while the grid scrolls horizontally.
+      Canvas.ClipRect := BodyR;
+      DrawCheckBox(Rect(Px(10), Y + (FRowHeight - Px(22)) div 2, Px(32), Y + (FRowHeight + Px(22)) div 2),
+        IfThen(E.Checked, 1, 0), P, True);
+    end;
+  end;
+  Canvas.ClipRect := Rect(0, 0, ClientWidth, ClientHeight);
+
+  // Vertical scrollbar.
+  if FVScrollVisible then
+  begin
+    VTrackTop := FHeaderHeight;
+    VTrackH := Max(1, FBodyBottom - FBodyTop);
+    VThumbH := Max(Px(24), Round(VTrackH * VTrackH / Max(1, FItems.Count * FRowHeight)));
+    if VThumbH > VTrackH then
+      VThumbH := VTrackH;
+    VThumbTop := VTrackTop + Round((VTrackH - VThumbH) * FScrollY / Max(1, FMaxVScroll));
+    DrawScrollbars(P, VTrackTop, VTrackH, VThumbTop, VThumbH);
+  end;
+  if FHScrollVisible then
+  begin
+    HTrackW := ClientWidth;
+    HThumbW := Max(Px(30), Round(HTrackW * FContentWidth / Max(1, FTotalWidth)));
+    if HThumbW > HTrackW then
+      HThumbW := HTrackW;
+    HThumbLeft := Round((HTrackW - HThumbW) * FScrollX / Max(1, FMaxHScroll));
+    DrawHScrollbar(P, HTrackW, HThumbLeft, HThumbW);
+  end;
+
+  // Border redraw ensures scrollbars and rows sit inside the rounded outline.
+  if Focused then
+  begin
+    Canvas.Pen.Style := psSolid;
+    Canvas.Pen.Color := BorderColor;
+    Canvas.Pen.Width := 2;
+    Canvas.Brush.Style := bsClear;
+    Canvas.RoundRect(1, 1, ClientWidth - 1, ClientHeight - 1, Px(9), Px(9));
+    Canvas.Pen.Width := 1;
+  end;
+end;
+
+procedure TFileListView.DrawCheckBox(const R: TRect; State: Integer; const P: TThemePalette; ARow: Boolean);
+var
+  CR: TRect;
+  Fill, Border, CheckColor: TColor;
+  Mid: Integer;
+begin
+  CR := Rect(R.Left, R.Top, R.Right, R.Bottom);
+  if State = 1 then
+  begin
+    Fill := P.Accent;
+    Border := P.Accent;
+    CheckColor := P.AccentText;
+  end
+  else
+  begin
+    Fill := P.Surface;
+    if ARow and (FItems.Count > 0) then
+      Fill := P.Surface;
+    Border := P.ListBorder;
+    CheckColor := P.Accent;
+  end;
+  FillRounded(Canvas, CR, Px(4), Fill, Border, IfThen(ARow, 1, 1));
+  if State = 1 then
+    DrawCheckMark(Canvas, Rect(CR.Left + Px(5), CR.Top + Px(6), CR.Right - Px(5), CR.Bottom - Px(4)), CheckColor, Max(2, Px(2)))
+  else if State = 2 then
+  begin
+    Mid := (CR.Left + CR.Right) div 2;
+    Canvas.Pen.Style := psSolid;
+    Canvas.Pen.Color := P.Accent;
+    Canvas.Pen.Width := Max(2, Px(2));
+    Canvas.Line(Mid - Px(4), Mid, Mid + Px(4), Mid);
+    Canvas.Pen.Width := 1;
+  end;
+  Canvas.Brush.Style := bsClear;
+end;
+
+procedure TFileListView.DrawEntryCell(E: TFileEntry; AColumn: TFileColumn; const R: TRect;
+  const P: TThemePalette; AX: Integer; ASelected: Boolean);
+var
+  Txt, Ext: string;
+  TxtColor, IconColor: TColor;
+  TxtX, TxtW, IconSize, IconX: Integer;
+  Y: Integer;
+  R2: TRect;
+begin
+  Canvas.Brush.Style := bsClear;
+  Canvas.Font.Name := UiFontName;
+  TxtColor := P.TextMuted;
+  IconColor := P.Accent;
+  if E.IsHidden then
+    IconColor := P.Purple;
+  if AColumn = fcName then
+  begin
+    Txt := E.Name;
+    TxtColor := P.Text;
+    if E.IsHidden then
+      TxtColor := P.Purple;
+    Canvas.Font.Size := Round(Max(8.0, 10.0 * GuiScale));
+    Canvas.Font.Bold := E.IsDirectory;
+    Canvas.Font.Color := TxtColor;
+    Y := R.Top + (R.Bottom - R.Top - Canvas.TextHeight('Ag')) div 2;
+    IconSize := Min(Px(20), FRowHeight - Px(16));
+    IconX := R.Left + Px(8);
+    IconColor := P.Accent;
+    if E.IsHidden then
+      IconColor := P.Purple;
+    if E.IsDirectory then
+      DrawFolderGlyph(IconX, R.Top + (FRowHeight - IconSize) div 2, IconSize, IconColor)
+    else
+    begin
+      Ext := LowerCase(E.FileExtension);
+      if (Ext = 'pdf') then
+        IconColor := P.Danger
+      else if (Ext = 'png') or (Ext = 'jpg') or (Ext = 'jpeg') or (Ext = 'gif') or (Ext = 'svg') then
+        IconColor := P.Purple
+      else if (Ext = 'zip') or (Ext = 'rar') or (Ext = '7z') then
+        IconColor := P.Warning;
+      DrawFileGlyph(IconX, R.Top + (FRowHeight - IconSize) div 2, IconSize, IconColor);
+    end;
+    TxtX := IconX + IconSize + Px(8);
+    Canvas.TextOut(TxtX, Y, FitText(Canvas, Txt, Max(Px(10), R.Right - TxtX - Px(6))));
+    Exit;
+  end;
+
+  Canvas.Font.Size := Round(Max(8.0, 9.5 * GuiScale));
+  Canvas.Font.Bold := False;
+  case AColumn of
+    fcExtension:
+      begin
+        if E.IsDirectory then
+          Txt := '—'
+        else
+        begin
+          Ext := E.FileExtension;
+          if Ext = '' then
+            Txt := '—'
+          else
+            Txt := Ext;
+        end;
+      end;
+    fcPermission: if E.Permission = '' then Txt := '—' else Txt := E.Permission;
+    fcOwner: if E.Owner = '' then Txt := '—' else Txt := E.Owner;
+    fcSize:
+      begin
+        if E.IsDirectory then
+          Txt := '—'
+        else
+          Txt := FileSizeText(E.Size);
+      end;
+    fcModified:
+      begin
+        if E.Modified = 0 then
+          Txt := '—'
+        else
+          Txt := ModTimeText(E.Modified);
+      end;
+  else
+    Txt := '';
+  end;
+  Canvas.Font.Color := P.TextMuted;
+  Y := R.Top + (R.Bottom - R.Top - Canvas.TextHeight('Ag')) div 2;
+  TxtX := R.Left + Px(8);
+  Canvas.TextOut(TxtX, Y, FitText(Canvas, Txt, Max(Px(8), R.Right - TxtX - Px(6))));
+end;
+
+procedure TFileListView.DrawFolderGlyph(AX, AY, ASize: Integer; AColor: TColor);
+var
+  Pt: array[0..6] of TPoint;
+begin
+  Canvas.AntialiasingMode := amOn;
+  Canvas.Brush.Style := bsSolid;
+  Canvas.Brush.Color := AColor;
+  Canvas.Pen.Style := psClear;
+  Pt[0] := Point(AX + Round(ASize * 0.08), AY + Round(ASize * 0.30));
+  Pt[1] := Point(AX + Round(ASize * 0.08), AY + Round(ASize * 0.20));
+  Pt[2] := Point(AX + Round(ASize * 0.38), AY + Round(ASize * 0.20));
+  Pt[3] := Point(AX + Round(ASize * 0.48), AY + Round(ASize * 0.32));
+  Pt[4] := Point(AX + Round(ASize * 0.92), AY + Round(ASize * 0.32));
+  Pt[5] := Point(AX + Round(ASize * 0.92), AY + Round(ASize * 0.82));
+  Pt[6] := Point(AX + Round(ASize * 0.08), AY + Round(ASize * 0.82));
+  Canvas.Polygon(Pt);
+  Canvas.Brush.Style := bsClear;
+  Canvas.Pen.Style := psSolid;
+end;
+
+procedure TFileListView.DrawFileGlyph(AX, AY, ASize: Integer; AColor: TColor);
+var
+  X1, Y1, X2, Y2, Fold: Integer;
+begin
+  Canvas.AntialiasingMode := amOn;
+  X1 := AX + Round(ASize * 0.22);
+  Y1 := AY + Round(ASize * 0.08);
+  X2 := AX + Round(ASize * 0.78);
+  Y2 := AY + Round(ASize * 0.92);
+  Fold := Round(ASize * 0.26);
+  Canvas.Pen.Style := psSolid;
+  Canvas.Pen.Color := AColor;
+  Canvas.Pen.Width := Max(1, Round(1.6 * GuiScale));
+  Canvas.Pen.JoinStyle := pjsRound;
+  Canvas.Brush.Style := bsClear;
+  Canvas.Polyline([Point(X1, Y1), Point(X2 - Fold, Y1), Point(X2, Y1 + Fold),
+    Point(X2, Y2), Point(X1, Y2), Point(X1, Y1)]);
+  Canvas.Polyline([Point(X2 - Fold, Y1), Point(X2 - Fold, Y1 + Fold), Point(X2, Y1 + Fold)]);
+  Canvas.Pen.Width := 1;
+end;
+
+procedure TFileListView.DrawScrollbars(const P: TThemePalette; VTrackTop, VTrackH, VThumbTop, VThumbH: Integer);
+var
+  X1, X2, Y1, Y2, MidX: Integer;
+  ThumbR: TRect;
+begin
+  X1 := ClientWidth - FScrollWidth;
+  X2 := ClientWidth;
+  Canvas.Brush.Style := bsSolid;
+  Canvas.Brush.Color := P.Surface2;
+  Canvas.FillRect(Rect(X1, VTrackTop, X2, VTrackTop + VTrackH));
+  Canvas.Pen.Style := psSolid;
+  Canvas.Pen.Color := P.ScrollThumb;
+  Canvas.Brush.Color := P.ScrollTrack;
+  Canvas.RoundRect(X1 + Px(3), VTrackTop + Px(3), X2 - Px(3), VTrackTop + VTrackH - Px(3), Px(4), Px(4));
+  Canvas.Brush.Color := P.ScrollThumb;
+  Canvas.Pen.Style := psClear;
+  ThumbR := Rect(X1 + Px(3), VThumbTop + Px(2), X2 - Px(3), VThumbTop + VThumbH - Px(2));
+  Canvas.RoundRect(ThumbR.Left, ThumbR.Top, ThumbR.Right, ThumbR.Bottom, Px(4), Px(4));
+  // Arrow buttons.
+  Canvas.Pen.Style := psSolid;
+  Canvas.Pen.Color := P.TextMuted;
+  Canvas.Pen.Width := 1;
+  MidX := X1 + FScrollWidth div 2;
+  Canvas.Polygon([Point(MidX - Px(4), VTrackTop + Px(6)), Point(MidX + Px(4), VTrackTop + Px(6)), Point(MidX, VTrackTop + Px(2))]);
+  Canvas.Polygon([Point(MidX - Px(4), VTrackTop + VTrackH - Px(6)), Point(MidX + Px(4), VTrackTop + VTrackH - Px(6)), Point(MidX, VTrackTop + VTrackH - Px(2))]);
+  Canvas.Brush.Style := bsClear;
+end;
+
+procedure TFileListView.DrawHScrollbar(const P: TThemePalette; HTrackW, HThumbLeft, HThumbW: Integer);
+var
+  Y1, Y2: Integer;
+begin
+  Y1 := ClientHeight - FHScrollHeight;
+  Y2 := ClientHeight;
+  Canvas.Brush.Style := bsSolid;
+  Canvas.Brush.Color := P.Surface2;
+  Canvas.FillRect(Rect(0, Y1, HTrackW, Y2));
+  Canvas.Pen.Style := psSolid;
+  Canvas.Pen.Color := P.ScrollThumb;
+  Canvas.Brush.Color := P.ScrollTrack;
+  Canvas.RoundRect(Px(3), Y1 + Px(3), HTrackW - Px(3), Y2 - Px(3), Px(4), Px(4));
+  Canvas.Pen.Style := psClear;
+  Canvas.Brush.Color := P.ScrollThumb;
+  Canvas.RoundRect(HThumbLeft + Px(2), Y1 + Px(3), HThumbLeft + HThumbW - Px(2), Y2 - Px(3), Px(4), Px(4));
+  Canvas.Brush.Style := bsClear;
+end;
+
+procedure TFileListView.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+var
+  I, Col, RowIndex: Integer;
+  E: TFileEntry;
+  Tick: QWord;
+  R: TRect;
+  OnCheckbox: Boolean;
+begin
+  inherited MouseDown(Button, Shift, X, Y);
+  if not Enabled then
+    Exit;
+  SetFocus;
+  FPressIndex := -1;
+  FPressX := X;
+  FPressY := Y;
+  FMouseIsDown := True;
+  FDragMode := 0;
+
+  // Vertical scrollbar.
+  if FVScrollVisible and (X >= ClientWidth - FScrollWidth) and (Y >= FHeaderHeight) and (Y <= FBodyBottom) then
+  begin
+    if Y < FHeaderHeight + FScrollWidth then
+      FScrollY := Max(0, FScrollY - FRowHeight)
+    else if Y > FBodyBottom - FScrollWidth then
+      FScrollY := Min(FMaxVScroll, FScrollY + FRowHeight)
+    else
+    begin
+      FDragMode := 2;
+      FScrollDragStart := Y;
+      FScrollDragOffset := FScrollY;
+    end;
+    Invalidate;
+    Exit;
+  end;
+  // Horizontal scrollbar.
+  if FHScrollVisible and (Y >= ClientHeight - FHScrollHeight) then
+  begin
+    if X < Px(18) then
+      FScrollX := Max(0, FScrollX - Px(40))
+    else if X > ClientWidth - Px(18) then
+      FScrollX := Min(FMaxHScroll, FScrollX + Px(40))
+    else
+    begin
+      FDragMode := 3;
+      FScrollDragStart := X;
+      FScrollDragOffset := FScrollX;
+    end;
+    Invalidate;
+    Exit;
+  end;
+
+  if Y < FHeaderHeight then
+  begin
+    // Header checkbox.
+    if (X >= Px(8)) and (X <= Px(36)) then
+    begin
+      if AllCheckedState = 1 then
+        ClearAllChecks
+      else
+        CheckAllVisible;
+      Exit;
+    end;
+    // Column divider hit testing.
+    for I := 0 to FColumnCount - 1 do
+    begin
+      if (Abs(X - FColumnRights[I]) <= Px(5)) and (FColumns[I] <> fcName) then
+      begin
+        FDragMode := 1;
+        FResizeColumn := FColumns[I];
+        FResizeStartX := X;
+        FResizeStartWidth := FColumnWidths[FColumns[I]];
+        MouseCapture := True;
+        Exit;
+      end;
+    end;
+    for I := 0 to FColumnCount - 1 do
+    begin
+      if (X >= FColumnLefts[I]) and (X < FColumnRights[I]) then
+      begin
+        if Assigned(FOnSortRequest) then
+          FOnSortRequest(FColumns[I]);
+        Exit;
+      end;
+    end;
+    Exit;
+  end;
+
+  if (Y < FBodyTop) or (Y > FBodyBottom) then
+    Exit;
+  RowIndex := (Y - FBodyTop + FScrollY) div FRowHeight;
+  if (RowIndex < 0) or (RowIndex >= FItems.Count) then
+  begin
+    if Button = mbLeft then
+      SetSelectedIndexInternal(-1);
+    Exit;
+  end;
+  E := TFileEntry(FItems[RowIndex]);
+  FPressIndex := RowIndex;
+  OnCheckbox := (X >= Px(8)) and (X <= Px(36));
+  Tick := GetTickCount64;
+  if Button = mbRight then
+  begin
+    SetSelectedIndexInternal(RowIndex);
+    if Assigned(FOnContextMenu) then
+    begin
+      R := Rect(X, Y, X + 1, Y + 1);
+      R.TopLeft := ClientToScreen(Point(X, Y));
+      FOnContextMenu(E, R.Left, R.Top);
+    end;
+    Exit;
+  end;
+  if Button <> mbLeft then
+    Exit;
+
+  if OnCheckbox then
+  begin
+    E.Checked := not E.Checked;
+    SetSelectedIndexInternal(RowIndex);
+    Invalidate;
+    NotifySelection;
+    Exit;
+  end;
+
+  // Double-click detection on the same row.
+  if (FLastClickIndex = RowIndex) and ((Tick - FLastClickTick) <= 500) then
+  begin
+    FLastClickIndex := -1;
+    FLongTimer.Enabled := False;
+    SetSelectedIndexInternal(RowIndex);
+    if Assigned(FOnItemActivate) then
+      FOnItemActivate(E);
+    Exit;
+  end;
+  FLastClickIndex := RowIndex;
+  FLastClickTick := Tick;
+  SetSelectedIndexInternal(RowIndex);
+  FLongTimer.Enabled := True;
+end;
+
+procedure TFileListView.MouseMove(Shift: TShiftState; X, Y: Integer);
+var
+  NewHot, RowIndex: Integer;
+  NewWidth: Integer;
+  TotalRowsHeight: Integer;
+begin
+  inherited MouseMove(Shift, X, Y);
+  if FMouseIsDown and ((Abs(X - FPressX) > Px(6)) or (Abs(Y - FPressY) > Px(6))) then
+    FLongTimer.Enabled := False;
+
+  if FDragMode = 1 then
+  begin
+    if ssLeft in Shift then
+    begin
+      NewWidth := FResizeStartWidth + (X - FResizeStartX);
+      if NewWidth < Px(44) then
+        NewWidth := Px(44);
+      FManualColumns := True;
+      FColumnWidths[FResizeColumn] := NewWidth;
+      Invalidate;
+    end;
+    Exit;
+  end;
+  if FDragMode = 2 then
+  begin
+    if ssLeft in Shift then
+    begin
+      TotalRowsHeight := FItems.Count * FRowHeight;
+      if TotalRowsHeight > 0 then
+      begin
+        FScrollY := EnsureRange(FScrollDragOffset + Round((Y - FScrollDragStart) * FMaxVScroll / Max(1, FBodyBottom - FBodyTop - Px(30))), 0, FMaxVScroll);
+        Invalidate;
+      end;
+    end;
+    Exit;
+  end;
+  if FDragMode = 3 then
+  begin
+    if ssLeft in Shift then
+    begin
+      FScrollX := EnsureRange(FScrollDragOffset + Round((X - FScrollDragStart) * FMaxHScroll / Max(1, FContentWidth - Px(40))), 0, FMaxHScroll);
+      Invalidate;
+    end;
+    Exit;
+  end;
+  NewHot := -1;
+  if (Y >= FBodyTop) and (Y <= FBodyBottom) and (X >= 0) and (X <= FContentWidth) then
+  begin
+    RowIndex := (Y - FBodyTop + FScrollY) div FRowHeight;
+    if (RowIndex >= 0) and (RowIndex < FItems.Count) then
+      NewHot := RowIndex;
+  end;
+  if NewHot <> FHotIndex then
+  begin
+    FHotIndex := NewHot;
+    Invalidate;
+  end;
+end;
+
+procedure TFileListView.MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+begin
+  inherited MouseUp(Button, Shift, X, Y);
+  FLongTimer.Enabled := False;
+  FMouseIsDown := False;
+  FDragMode := 0;
+  MouseCapture := False;
+  if (Button = mbLeft) then
+  begin
+    FPressIndex := -1;
+  end;
+end;
+
+procedure TFileListView.MouseLeave;
+begin
+  inherited MouseLeave;
+  if FHotIndex <> -1 then
+  begin
+    FHotIndex := -1;
+    Invalidate;
+  end;
+end;
+
+procedure TFileListView.KeyDown(var Key: Word; Shift: TShiftState);
+var
+  NewIndex: Integer;
+begin
+  inherited KeyDown(Key, Shift);
+  if not Enabled then
+    Exit;
+  if (ssCtrl in Shift) and (Key = Ord('A')) then
+  begin
+    Key := 0;
+    SelectAllVisible;
+    Exit;
+  end;
+  if (ssCtrl in Shift) and (Key = Ord('U')) then
+  begin
+    Key := 0;
+    UnselectAllVisible;
+    Exit;
+  end;
+  if (ssCtrl in Shift) and (Key = Ord('T')) then
+  begin
+    Key := 0;
+    if Assigned(FOnTreeRequest) then
+      FOnTreeRequest;
+    Exit;
+  end;
+  case Key of
+    VK_UP:
+      begin
+        Key := 0;
+        if FItems.Count > 0 then
+        begin
+          if FSelectedIndex < 0 then NewIndex := 0 else NewIndex := FSelectedIndex - 1;
+          SetSelectedIndexInternal(NewIndex);
+          EnsureSelectedVisible;
+        end;
+      end;
+    VK_DOWN:
+      begin
+        Key := 0;
+        if FItems.Count > 0 then
+        begin
+          if FSelectedIndex < 0 then NewIndex := 0 else NewIndex := FSelectedIndex + 1;
+          SetSelectedIndexInternal(NewIndex);
+          EnsureSelectedVisible;
+        end;
+      end;
+    VK_PRIOR:
+      begin
+        Key := 0;
+        if FSelectedIndex < 0 then NewIndex := 0 else NewIndex := FSelectedIndex - 10;
+        SetSelectedIndexInternal(NewIndex);
+        EnsureSelectedVisible;
+      end;
+    VK_NEXT:
+      begin
+        Key := 0;
+        if FSelectedIndex < 0 then NewIndex := 0 else NewIndex := FSelectedIndex + 10;
+        SetSelectedIndexInternal(NewIndex);
+        EnsureSelectedVisible;
+      end;
+    VK_HOME:
+      begin
+        Key := 0;
+        if FItems.Count > 0 then
+        begin
+          SetSelectedIndexInternal(0);
+          EnsureSelectedVisible;
+        end;
+      end;
+    VK_END:
+      begin
+        Key := 0;
+        if FItems.Count > 0 then
+        begin
+          SetSelectedIndexInternal(FItems.Count - 1);
+          EnsureSelectedVisible;
+        end;
+      end;
+    VK_LEFT:
+      begin
+        Key := 0;
+        FScrollX := Max(0, FScrollX - Px(40));
+        Invalidate;
+      end;
+    VK_RIGHT:
+      begin
+        Key := 0;
+        FScrollX := Min(FMaxHScroll, FScrollX + Px(40));
+        Invalidate;
+      end;
+    VK_SPACE:
+      begin
+        Key := 0;
+        if (FSelectedIndex >= 0) and (FSelectedIndex < FItems.Count) then
+        begin
+          TFileEntry(FItems[FSelectedIndex]).Checked := not TFileEntry(FItems[FSelectedIndex]).Checked;
+          Invalidate;
+          NotifySelection;
+        end;
+      end;
+    VK_RETURN:
+      begin
+        Key := 0;
+        if (FSelectedIndex >= 0) and (FSelectedIndex < FItems.Count) and Assigned(FOnItemActivate) then
+          FOnItemActivate(TFileEntry(FItems[FSelectedIndex]));
+      end;
+  end;
+end;
+
+function TFileListView.DoMouseWheel(Shift: TShiftState; WheelDelta: Integer; MousePos: TPoint): Boolean;
+var
+  Steps: Integer;
+begin
+  if ssShift in Shift then
+  begin
+    Steps := Px(48);
+    if WheelDelta > 0 then
+      FScrollX := Max(0, FScrollX - Steps)
+    else
+      FScrollX := Min(FMaxHScroll, FScrollX + Steps);
+  end
+  else
+  begin
+    Steps := FRowHeight * 3;
+    if WheelDelta > 0 then
+      FScrollY := Max(0, FScrollY - Steps)
+    else
+      FScrollY := Min(FMaxVScroll, FScrollY + Steps);
+  end;
+  Invalidate;
+  Result := True;
+end;
+
+end.

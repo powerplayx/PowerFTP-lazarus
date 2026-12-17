@@ -1,0 +1,2486 @@
+unit PowerFTP.MainForm;
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  Classes, SysUtils, Types, Graphics, Controls, Forms, StdCtrls, ExtCtrls,
+  PowerFTP.Types, PowerFTP.Storage, PowerFTP.TransferQueue, PowerFTP.FTPClient,
+  PowerFTP.FilePane, PowerFTP.Theme, PowerFTP.Controls, PowerFTP.MenuPopup,
+  PowerFTP.ServeForm;
+
+type
+  TStatusTone = (stNormal, stSuccess, stBusy, stError);
+
+  TPowerFTPMainForm = class(TForm)
+  private
+    FStorage: TStorage;
+    FSettings: TAppSettings;
+    FSites: TList;
+    FQueue: TTransferQueue;
+    FCurrentSiteId: string;
+    FConnectedSite: TSiteProfile;
+    FRemoteClient: TFTPClient;
+    FConnected: Boolean;
+    FLocalPath, FRemotePath: string;
+    FBaseStatusText: string;
+    FBaseStatusTone: TStatusTone;
+    FNeedRemoteRefresh, FNeedLocalRefresh: Boolean;
+    FLastQueueSerial: QWord;
+    FHeaderHeight, FFooterHeight: Integer;
+    FCompactHeader, FBodyWide: Boolean;
+    FClosing: Boolean;
+    FServerForm: TServerForm;
+    FTimer: TTimer;
+    FSiteMenu, FPanesMenu: TMenuPopup;
+    FLogo: TLogo;
+    FTitleLbl, FSubtitleLbl: TLabel;
+    FSiteBtn, FConnectBtn, FSitesBtn, FExportBtn, FPanesBtn, FSettingsBtn: TFlatButton;
+    FHiddenToggle: TToggleSwitch;
+    FThemeSeg: TSegmentBar;
+    FLocalPane, FRemotePane: TFilePane;
+    FUploadBtn, FServeBtn, FDownloadBtn: TFlatButton;
+    FRailHint: TLabel;
+    FStatusLabel: TLabel;
+    FProgress: TMiniProgress;
+    FQueueBtn, FCancelBtn: TFlatButton;
+    procedure BuildHeader;
+    procedure BuildPanes;
+    procedure BuildRail;
+    procedure BuildFooter;
+    procedure BuildMenus;
+    procedure ApplyTheme;
+    procedure LayoutAll;
+    procedure LayoutHeader;
+    procedure LayoutBody;
+    procedure LayoutFooter;
+    procedure UpdateHeader;
+    procedure UpdateActionState;
+    procedure UpdateServerState;
+    procedure UpdateDropHints;
+    procedure SetPaneMode(const AMode: string; Persist: Boolean);
+    procedure SetStatus(const AText: string; ATone: TStatusTone);
+    procedure RefreshStatusLabel;
+    procedure UpdateQueueDisplay;
+    function StatusToneColor(ATone: TStatusTone): TColor;
+    function CurrentSite: TSiteProfile;
+    function FindSiteById(const AId: string): TSiteProfile;
+    function SiteIndexById(const AId: string): Integer;
+    procedure SaveSettingsSafe;
+    procedure SaveWindowSettings;
+    procedure SyncCurrentSiteId;
+    procedure SiteClicked(Sender: TObject);
+    procedure SiteMenuChosen(Command: Integer);
+    procedure ConnectClicked(Sender: TObject);
+    procedure ConnectCurrentSite;
+    procedure DisconnectCurrent;
+    procedure SitesClicked(Sender: TObject);
+    procedure ExportClicked(Sender: TObject);
+    procedure HiddenChanged(Sender: TObject);
+    procedure PanesClicked(Sender: TObject);
+    procedure PanesMenuChosen(Command: Integer);
+    procedure ThemeChanged(Sender: TObject);
+    procedure SettingsClicked(Sender: TObject);
+    procedure NewSiteFlow;
+    procedure OpenSiteManager(StartNew: Boolean);
+    function LoadLocal(const APath: string; Persist, Announce, ClearFilter: Boolean): Boolean;
+    function LoadRemote(const APath: string; ClearFilter, Announce: Boolean): Boolean;
+    procedure PaneNavigate(Sender: TObject; const Path: string);
+    procedure PaneUp(Sender: TObject);
+    procedure PaneRefresh(Sender: TObject);
+    procedure PaneNewFolder(Sender: TObject);
+    procedure PaneRename(Sender: TObject);
+    procedure PaneDelete(Sender: TObject);
+    procedure PaneActivate(Sender: TObject; Entry: TFileEntry);
+    procedure PaneSelectionChanged(Sender: TObject);
+    procedure PaneTreeRequest(Sender: TObject);
+    procedure LocalUp;
+    procedure RemoteUp;
+    procedure LocalNewFolder;
+    procedure RemoteNewFolder;
+    procedure LocalRename;
+    procedure RemoteRename;
+    procedure LocalDelete;
+    procedure RemoteDelete;
+    procedure LocalActivate(Entry: TFileEntry);
+    procedure RemoteActivate(Entry: TFileEntry);
+    procedure OpenLocalFile(const APath: string);
+    function ValidateLocalName(const AName: string; out Error: string): Boolean;
+    function ValidateRemoteName(const AName: string; out Error: string): Boolean;
+    function FailureText(Errors: TStrings): string;
+    function PaneAtClientPoint(const P: TPoint): TFilePane;
+    procedure StartUpload;
+    procedure StartDownload;
+    procedure UploadClicked(Sender: TObject);
+    procedure DownloadClicked(Sender: TObject);
+    procedure QueueClicked(Sender: TObject);
+    procedure CancelClicked(Sender: TObject);
+    procedure UploadPaths(const Paths: array of string);
+    procedure CopyPathsToLocal(const Paths: array of string);
+    procedure DropFiles(Sender: TObject; const FileNames: array of string);
+    procedure OpenQueue;
+    procedure CancelCurrent;
+    procedure QueueTimerTick(Sender: TObject);
+    procedure MainResize(Sender: TObject);
+    procedure MainShow(Sender: TObject);
+    procedure MainClose(Sender: TObject; var CloseAction: TCloseAction);
+    procedure ServeClicked(Sender: TObject);
+    procedure ServerStopped(Sender: TObject);
+    procedure OpenTree(Pane: TFilePane);
+  public
+    constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
+  end;
+
+implementation
+
+uses
+  LCLType, LCLIntf, Dialogs, Math, StrUtils, LazFileUtils,
+  PowerFTP.FileListView, PowerFTP.FileOps, PowerFTP.RowList,
+  PowerFTP.Dialogs, PowerFTP.SiteEditorForm, PowerFTP.SitesForm,
+  PowerFTP.SettingsForm, PowerFTP.QueueForm, PowerFTP.TreeForm,
+  PowerFTP.Server;
+
+const
+  CmdSiteNew = 900;
+  CmdSiteManage = 901;
+  CmdSiteBase = 1000;
+  CmdPaneBoth = 920;
+  CmdPaneLocal = 921;
+  CmdPaneRemote = 922;
+
+constructor TPowerFTPMainForm.Create(AOwner: TComponent);
+var
+  P: TThemePalette;
+  StartLocal: string;
+  LastErr: string;
+  HadSettings: Boolean;
+begin
+  inherited CreateNew(AOwner);
+  FClosing := False;
+  FStorage := TStorage.Create;
+  LastErr := FStorage.LastError;
+  HadSettings := FileExists(FStorage.SettingsFilePath);
+  FSettings := FStorage.LoadSettings;
+  SetThemeByName(FSettings.Theme);
+  SetUiScale(FSettings.ZoomPercent);
+  FSites := FStorage.LoadSites;
+  FQueue := TTransferQueue.Create;
+  FConnected := False;
+  FRemoteClient := nil;
+  FConnectedSite := nil;
+  FCurrentSiteId := FSettings.LastSiteId;
+  if (FindSiteById(FCurrentSiteId) = nil) and (FSites.Count > 0) then
+    FCurrentSiteId := TSiteProfile(FSites[0]).Id;
+  FSettings.LastSiteId := FCurrentSiteId;
+  FBaseStatusText := 'Ready';
+  FBaseStatusTone := stNormal;
+  FNeedRemoteRefresh := False;
+  FNeedLocalRefresh := False;
+  FLastQueueSerial := 0;
+  FCompactHeader := False;
+  FBodyWide := True;
+  FServerForm := nil;
+  P := Palette;
+  Font.Name := UiFontName;
+  Font.Size := Round(10 * GuiScale);
+  Color := P.Back;
+  Caption := 'PowerFTP';
+  try
+    if FileExists(ExtractFilePath(ParamStr(0)) + 'assets/powerftp.ico') then
+      Icon.LoadFromFile(ExtractFilePath(ParamStr(0)) + 'assets/powerftp.ico')
+    else if FileExists('assets/powerftp.ico') then
+      Icon.LoadFromFile('assets/powerftp.ico');
+  except
+  end;
+  DoubleBuffered := True;
+  Position := poScreenCenter;
+  KeyPreview := False;
+  AllowDropFiles := True;
+  Constraints.MinWidth := Px(720);
+  Constraints.MinHeight := Px(600);
+  Width := Max(Px(720), FSettings.WindowWidth);
+  Height := Max(Px(600), FSettings.WindowHeight);
+  // A fresh installation on a portrait display starts with a portrait window.
+  if (not HadSettings) and (Screen.WorkAreaHeight > Screen.WorkAreaWidth) then
+  begin
+    Width := Max(Px(720), Round(Screen.WorkAreaWidth * 0.66));
+    Height := Max(Px(600), Round(Screen.WorkAreaHeight * 0.72));
+  end;
+  // Never start larger than the available desktop.
+  if Width > Screen.WorkAreaWidth - Px(20) then
+    Width := Max(Px(720), Screen.WorkAreaWidth - Px(20));
+  if Height > Screen.WorkAreaHeight - Px(20) then
+    Height := Max(Px(600), Screen.WorkAreaHeight - Px(20));
+  FSettings.WindowWidth := Width;
+  FSettings.WindowHeight := Height;
+
+  BuildHeader;
+  BuildPanes;
+  BuildRail;
+  BuildFooter;
+  BuildMenus;
+  ApplyTheme;
+
+  FHiddenToggle.Checked := FSettings.ShowHiddenFiles;
+  FLocalPane.SetShowHidden(FSettings.ShowHiddenFiles);
+  FRemotePane.SetShowHidden(FSettings.ShowHiddenFiles);
+  FRemotePane.SetDisconnected;
+  SetPaneMode(PaneModeNormalize(FSettings.PaneMode), False);
+
+  if DirectoryExists(FSettings.LocalPath) then
+    StartLocal := FSettings.LocalPath
+  else if (CurrentSite <> nil) and DirectoryExists(CurrentSite.LocalPath) then
+    StartLocal := CurrentSite.LocalPath
+  else
+    StartLocal := LocalDefaultDirectory;
+  FLocalPath := StartLocal;
+  LoadLocal(StartLocal, False, False, True);
+
+  UpdateHeader;
+  LayoutAll;
+  SetStatus('Ready', stNormal);
+  if LastErr <> '' then
+    SetStatus(LastErr, stError);
+
+  OnResize := @MainResize;
+  OnShow := @MainShow;
+  OnClose := @MainClose;
+  AllowDropFiles := True;
+  OnDropFiles := @DropFiles;
+
+  FTimer := TTimer.Create(Self);
+  FTimer.Interval := 250;
+  FTimer.OnTimer := @QueueTimerTick;
+  FTimer.Enabled := True;
+end;
+
+destructor TPowerFTPMainForm.Destroy;
+var
+  I: Integer;
+begin
+  FClosing := True;
+  if FTimer <> nil then
+    FTimer.Enabled := False;
+  if FServerForm <> nil then
+    FreeAndNil(FServerForm);
+  DisconnectCurrent;
+  if FQueue <> nil then
+    FreeAndNil(FQueue);
+  FConnectedSite.Free;
+  FConnectedSite := nil;
+  if FSiteMenu <> nil then
+    FSiteMenu.Free;
+  if FPanesMenu <> nil then
+    FPanesMenu.Free;
+  if FSites <> nil then
+  begin
+    for I := 0 to FSites.Count - 1 do
+      TObject(FSites[I]).Free;
+    FSites.Free;
+  end;
+  FSettings.Free;
+  FStorage.Free;
+  inherited Destroy;
+end;
+
+procedure TPowerFTPMainForm.BuildHeader;
+begin
+  FLogo := TLogo.Create(Self);
+  FLogo.Parent := Self;
+
+  FTitleLbl := TLabel.Create(Self);
+  FTitleLbl.Parent := Self;
+  FTitleLbl.AutoSize := False;
+  FTitleLbl.Transparent := False;
+  FTitleLbl.Caption := 'PowerFTP';
+  FTitleLbl.Font.Bold := True;
+
+  FSubtitleLbl := TLabel.Create(Self);
+  FSubtitleLbl.Parent := Self;
+  FSubtitleLbl.AutoSize := False;
+  FSubtitleLbl.Transparent := False;
+  FSubtitleLbl.Caption := 'Dual-pane FTP client';
+
+  FSiteBtn := TFlatButton.Create(Self);
+  FSiteBtn.Parent := Self;
+  FSiteBtn.Caption := 'Add a site';
+  FSiteBtn.ButtonStyle := fbsSecondary;
+  FSiteBtn.Icon := fiChevronDown;
+  FSiteBtn.IconPosition := fipRight;
+  FSiteBtn.OnClick := @SiteClicked;
+  FSiteBtn.ShowHint := True;
+  FSiteBtn.Hint := 'Choose or add a saved site';
+
+  FConnectBtn := TFlatButton.Create(Self);
+  FConnectBtn.Parent := Self;
+  FConnectBtn.Caption := 'Connect';
+  FConnectBtn.ButtonStyle := fbsPrimary;
+  FConnectBtn.OnClick := @ConnectClicked;
+  FConnectBtn.ShowHint := True;
+  FConnectBtn.Hint := 'Connect or disconnect the current site';
+
+  FSitesBtn := TFlatButton.Create(Self);
+  FSitesBtn.Parent := Self;
+  FSitesBtn.Caption := 'Sites';
+  FSitesBtn.ButtonStyle := fbsSecondary;
+  FSitesBtn.Icon := fiSites;
+  FSitesBtn.OnClick := @SitesClicked;
+  FSitesBtn.ShowHint := True;
+  FSitesBtn.Hint := 'Manage saved sites';
+
+  FExportBtn := TFlatButton.Create(Self);
+  FExportBtn.Parent := Self;
+  FExportBtn.Caption := 'Export';
+  FExportBtn.ButtonStyle := fbsSecondary;
+  FExportBtn.Icon := fiExport;
+  FExportBtn.OnClick := @ExportClicked;
+  FExportBtn.ShowHint := True;
+  FExportBtn.Hint := 'Export saved sites';
+
+  FHiddenToggle := TToggleSwitch.Create(Self);
+  FHiddenToggle.Parent := Self;
+  FHiddenToggle.ShowCaption := True;
+  FHiddenToggle.Caption := 'Show hidden files';
+  FHiddenToggle.OnChange := @HiddenChanged;
+  FHiddenToggle.ShowHint := True;
+  FHiddenToggle.Hint := 'Show dotfiles and hidden items in both panes';
+
+  FPanesBtn := TFlatButton.Create(Self);
+  FPanesBtn.Parent := Self;
+  FPanesBtn.Caption := 'Both';
+  FPanesBtn.ButtonStyle := fbsSecondary;
+  FPanesBtn.Icon := fiChevronDown;
+  FPanesBtn.IconPosition := fipRight;
+  FPanesBtn.OnClick := @PanesClicked;
+  FPanesBtn.ShowHint := True;
+  FPanesBtn.Hint := 'Choose the pane layout';
+
+  FThemeSeg := TSegmentBar.Create(Self);
+  FThemeSeg.Parent := Self;
+  FThemeSeg.Items.Add('Light');
+  FThemeSeg.Items.Add('Dark');
+  FThemeSeg.SelectedIndex := 1;
+  FThemeSeg.OnChange := @ThemeChanged;
+
+  FSettingsBtn := TFlatButton.Create(Self);
+  FSettingsBtn.Parent := Self;
+  FSettingsBtn.Caption := '';
+  FSettingsBtn.ButtonStyle := fbsSecondary;
+  FSettingsBtn.Icon := fiGear;
+  FSettingsBtn.OnClick := @SettingsClicked;
+  FSettingsBtn.ShowHint := True;
+  FSettingsBtn.Hint := 'Settings';
+end;
+
+procedure TPowerFTPMainForm.BuildPanes;
+begin
+  FLocalPane := TFilePane.Create(Self, True);
+  FLocalPane.Parent := Self;
+  FLocalPane.OnNavigateRequest := @PaneNavigate;
+  FLocalPane.OnUpRequest := @PaneUp;
+  FLocalPane.OnRefreshRequest := @PaneRefresh;
+  FLocalPane.OnNewFolderRequest := @PaneNewFolder;
+  FLocalPane.OnRenameRequest := @PaneRename;
+  FLocalPane.OnDeleteRequest := @PaneDelete;
+  FLocalPane.OnActivateEntry := @PaneActivate;
+  FLocalPane.OnSelectionChanged := @PaneSelectionChanged;
+  FLocalPane.OnTreeRequest := @PaneTreeRequest;
+
+  FRemotePane := TFilePane.Create(Self, False);
+  FRemotePane.Parent := Self;
+  FRemotePane.OnNavigateRequest := @PaneNavigate;
+  FRemotePane.OnUpRequest := @PaneUp;
+  FRemotePane.OnRefreshRequest := @PaneRefresh;
+  FRemotePane.OnNewFolderRequest := @PaneNewFolder;
+  FRemotePane.OnRenameRequest := @PaneRename;
+  FRemotePane.OnDeleteRequest := @PaneDelete;
+  FRemotePane.OnActivateEntry := @PaneActivate;
+  FRemotePane.OnSelectionChanged := @PaneSelectionChanged;
+  FRemotePane.OnTreeRequest := @PaneTreeRequest;
+end;
+
+procedure TPowerFTPMainForm.BuildRail;
+begin
+  FUploadBtn := TFlatButton.Create(Self);
+  FUploadBtn.Parent := Self;
+  FUploadBtn.Caption := 'Upload';
+  FUploadBtn.ButtonStyle := fbsPrimary;
+  FUploadBtn.Icon := fiArrowRight;
+  FUploadBtn.IconPosition := fipRight;
+  FUploadBtn.OnClick := @UploadClicked;
+
+  FServeBtn := TFlatButton.Create(Self);
+  FServeBtn.Parent := Self;
+  FServeBtn.Caption := 'Serve';
+  FServeBtn.ButtonStyle := fbsSecondary;
+  FServeBtn.Icon := fiServe;
+  FServeBtn.OnClick := @ServeClicked;
+  FServeBtn.ShowHint := True;
+  FServeBtn.Hint := 'Run the built-in FTP/FTPS server';
+
+  FDownloadBtn := TFlatButton.Create(Self);
+  FDownloadBtn.Parent := Self;
+  FDownloadBtn.Caption := 'Download';
+  FDownloadBtn.ButtonStyle := fbsSecondary;
+  FDownloadBtn.Icon := fiArrowLeft;
+  FDownloadBtn.IconPosition := fipLeft;
+  FDownloadBtn.OnClick := @DownloadClicked;
+
+  FRailHint := TLabel.Create(Self);
+  FRailHint.Parent := Self;
+  FRailHint.AutoSize := False;
+  FRailHint.Transparent := False;
+  FRailHint.WordWrap := True;
+  FRailHint.Alignment := taCenter;
+  FRailHint.Caption := 'Moves checked items, or the highlighted row.';
+end;
+
+procedure TPowerFTPMainForm.BuildFooter;
+begin
+  FStatusLabel := TLabel.Create(Self);
+  FStatusLabel.Parent := Self;
+  FStatusLabel.AutoSize := False;
+  FStatusLabel.Transparent := False;
+  FStatusLabel.Caption := 'Ready';
+
+  FProgress := TMiniProgress.Create(Self);
+  FProgress.Parent := Self;
+
+  FQueueBtn := TFlatButton.Create(Self);
+  FQueueBtn.Parent := Self;
+  FQueueBtn.Caption := 'Queue';
+  FQueueBtn.ButtonStyle := fbsSecondary;
+  FQueueBtn.Icon := fiQueue;
+  FQueueBtn.OnClick := @QueueClicked;
+  FQueueBtn.ShowHint := True;
+  FQueueBtn.Hint := 'Show transfers';
+
+  FCancelBtn := TFlatButton.Create(Self);
+  FCancelBtn.Parent := Self;
+  FCancelBtn.Caption := '';
+  FCancelBtn.ButtonStyle := fbsGhost;
+  FCancelBtn.Icon := fiClose;
+  FCancelBtn.OnClick := @CancelClicked;
+  FCancelBtn.ShowHint := True;
+  FCancelBtn.Hint := 'Cancel the current transfers';
+  FCancelBtn.Visible := False;
+end;
+
+procedure TPowerFTPMainForm.BuildMenus;
+begin
+  FSiteMenu := TMenuPopup.Create(nil);
+  FSiteMenu.OnChoose := @SiteMenuChosen;
+  FPanesMenu := TMenuPopup.Create(nil);
+  FPanesMenu.OnChoose := @PanesMenuChosen;
+end;
+
+procedure TPowerFTPMainForm.ApplyTheme;
+var
+  P: TThemePalette;
+  ThemeIdx: Integer;
+begin
+  P := Palette;
+  Color := P.Back;
+  if FTitleLbl <> nil then
+  begin
+    FTitleLbl.Color := P.Back;
+    FTitleLbl.Font.Name := UiFontName;
+    FTitleLbl.Font.Size := Round(18 * GuiScale);
+    FTitleLbl.Font.Bold := True;
+    FTitleLbl.Font.Color := P.Text;
+  end;
+  if FSubtitleLbl <> nil then
+  begin
+    FSubtitleLbl.Color := P.Back;
+    FSubtitleLbl.Font.Name := UiFontName;
+    FSubtitleLbl.Font.Size := Round(8.5 * GuiScale);
+    FSubtitleLbl.Font.Color := P.TextMuted;
+  end;
+  if FRailHint <> nil then
+  begin
+    FRailHint.Color := P.Back;
+    FRailHint.Font.Name := UiFontName;
+    FRailHint.Font.Size := Round(8.5 * GuiScale);
+    FRailHint.Font.Color := P.TextMuted;
+  end;
+  if FStatusLabel <> nil then
+  begin
+    FStatusLabel.Color := P.Back;
+    FStatusLabel.Font.Name := UiFontName;
+    FStatusLabel.Font.Size := Round(9.5 * GuiScale);
+    FStatusLabel.Font.Color := StatusToneColor(FBaseStatusTone);
+  end;
+  if FProgress <> nil then FProgress.ApplyTheme;
+  if FLogo <> nil then FLogo.ApplyTheme;
+  if FThemeSeg <> nil then
+  begin
+    FThemeSeg.ApplyTheme;
+    case ThemeKindOf(FSettings.Theme) of
+      thLight: ThemeIdx := 0;
+      thDark: ThemeIdx := 1;
+    else
+      ThemeIdx := -1;
+    end;
+    if FThemeSeg.SelectedIndex <> ThemeIdx then
+      FThemeSeg.SelectedIndex := ThemeIdx;
+  end;
+  if FHiddenToggle <> nil then
+  begin
+    FHiddenToggle.ApplyTheme;
+    FHiddenToggle.Font.Size := Round(9.5 * GuiScale);
+  end;
+  if FSiteBtn <> nil then FSiteBtn.ApplyTheme;
+  if FConnectBtn <> nil then FConnectBtn.ApplyTheme;
+  if FSitesBtn <> nil then FSitesBtn.ApplyTheme;
+  if FExportBtn <> nil then FExportBtn.ApplyTheme;
+  if FPanesBtn <> nil then FPanesBtn.ApplyTheme;
+  if FSettingsBtn <> nil then FSettingsBtn.ApplyTheme;
+  if FUploadBtn <> nil then FUploadBtn.ApplyTheme;
+  if FServeBtn <> nil then FServeBtn.ApplyTheme;
+  if FDownloadBtn <> nil then FDownloadBtn.ApplyTheme;
+  if FQueueBtn <> nil then FQueueBtn.ApplyTheme;
+  if FCancelBtn <> nil then FCancelBtn.ApplyTheme;
+  if FLocalPane <> nil then FLocalPane.ApplyTheme;
+  if FRemotePane <> nil then FRemotePane.ApplyTheme;
+  Invalidate;
+end;
+
+procedure TPowerFTPMainForm.LayoutHeader;
+var
+  Gap, SingleY: Integer;
+  SettingsX, ThemeX, PanesX, HiddenX: Integer;
+  SiteW, ConnectW, SitesW, ExportW: Integer;
+begin
+  FCompactHeader := ClientWidth < Px(1280);
+  Gap := Px(8);
+  ConnectW := Px(116);
+  SitesW := Px(88);
+  ExportW := Px(88);
+  if not FCompactHeader then
+  begin
+    FHeaderHeight := Px(74);
+    FLogo.SetBounds(Px(20), Px(12), Px(40), Px(40));
+    FTitleLbl.SetBounds(Px(68), Px(7), Px(180), Px(28));
+    FSubtitleLbl.SetBounds(Px(68), Px(34), Px(180), Px(18));
+    SingleY := Px(14);
+    SiteW := Px(190);
+    FSiteBtn.SetBounds(Px(264), SingleY, SiteW, Px(42));
+    FConnectBtn.SetBounds(Px(264) + SiteW + Gap, SingleY, ConnectW, Px(42));
+    FSitesBtn.SetBounds(Px(264) + SiteW + Gap + ConnectW + Gap, SingleY, SitesW, Px(42));
+    FExportBtn.SetBounds(Px(264) + SiteW + Gap + ConnectW + Gap + SitesW + Gap, SingleY, ExportW, Px(42));
+    SettingsX := ClientWidth - Px(20) - Px(38);
+    FSettingsBtn.SetBounds(SettingsX, Px(15), Px(38), Px(38));
+    ThemeX := SettingsX - Gap - Px(136);
+    FThemeSeg.SetBounds(ThemeX, Px(14), Px(136), Px(40));
+    PanesX := ThemeX - Gap - Px(108);
+    FPanesBtn.SetBounds(PanesX, Px(14), Px(108), Px(40));
+    HiddenX := PanesX - Gap - Px(180);
+    FHiddenToggle.SetBounds(HiddenX, Px(20), Px(180), Px(30));
+  end
+  else
+  begin
+    FHeaderHeight := Px(116);
+    FLogo.SetBounds(Px(20), Px(10), Px(40), Px(40));
+    FTitleLbl.SetBounds(Px(68), Px(5), Px(140), Px(28));
+    FSubtitleLbl.SetBounds(Px(68), Px(32), Px(140), Px(18));
+    SettingsX := ClientWidth - Px(20) - Px(38);
+    FSettingsBtn.SetBounds(SettingsX, Px(14), Px(38), Px(38));
+    ThemeX := SettingsX - Gap - Px(136);
+    FThemeSeg.SetBounds(ThemeX, Px(12), Px(136), Px(40));
+    PanesX := ThemeX - Gap - Px(108);
+    FPanesBtn.SetBounds(PanesX, Px(12), Px(108), Px(40));
+    HiddenX := PanesX - Gap - Px(180);
+    FHiddenToggle.SetBounds(HiddenX, Px(18), Px(180), Px(30));
+    SiteW := Px(260);
+    FSiteBtn.SetBounds(Px(20), Px(64), SiteW, Px(42));
+    FConnectBtn.SetBounds(Px(20) + SiteW + Gap, Px(64), ConnectW, Px(42));
+    FSitesBtn.SetBounds(Px(20) + SiteW + Gap + ConnectW + Gap, Px(64), SitesW, Px(42));
+    FExportBtn.SetBounds(Px(20) + SiteW + Gap + ConnectW + Gap + SitesW + Gap, Px(64), ExportW, Px(42));
+  end;
+end;
+
+procedure TPowerFTPMainForm.LayoutFooter;
+var
+  FooterTop, QueueX, CancelX: Integer;
+  StatusW, ProgressX, ProgressRight, ProgressW: Integer;
+begin
+  FFooterHeight := Px(56);
+  FooterTop := ClientHeight - FFooterHeight;
+  QueueX := ClientWidth - Px(20) - Px(120);
+  CancelX := QueueX - Px(8) - Px(32);
+  StatusW := Px(380);
+  if StatusW > ClientWidth div 2 - Px(20) then
+    StatusW := ClientWidth div 2 - Px(20);
+  if StatusW < Px(120) then
+    StatusW := Px(120);
+  ProgressX := Px(20) + StatusW + Px(16);
+  ProgressRight := CancelX - Px(16);
+  ProgressW := ProgressRight - ProgressX;
+  FStatusLabel.SetBounds(Px(20), ClientHeight - Px(38), StatusW, Px(24));
+  FProgress.Visible := ProgressW >= Px(80);
+  if FProgress.Visible then
+    FProgress.SetBounds(ProgressX, ClientHeight - Px(32), ProgressW, Px(6));
+  FQueueBtn.SetBounds(QueueX, ClientHeight - Px(43), Px(120), Px(36));
+  FCancelBtn.SetBounds(CancelX, ClientHeight - Px(41), Px(32), Px(32));
+  FCancelBtn.Visible := FQueue.Busy;
+end;
+
+procedure TPowerFTPMainForm.LayoutBody;
+var
+  BodyTop, BodyBottom, BodyLeft, BodyRight, BodyW, BodyH: Integer;
+  Gap, RailW, RailH, PaneW, PaneH, BtnW: Integer;
+  Mode: string;
+  RailX, RailY, RemoteY, LocalY: Integer;
+begin
+  Mode := PaneModeNormalize(FSettings.PaneMode);
+  BodyLeft := Px(20);
+  BodyRight := ClientWidth - Px(20);
+  BodyTop := FHeaderHeight + Px(8);
+  BodyBottom := ClientHeight - FFooterHeight;
+  BodyW := Max(1, BodyRight - BodyLeft);
+  BodyH := Max(1, BodyBottom - BodyTop);
+  Gap := Px(8);
+  FBodyWide := (ClientWidth >= Px(1100)) and (ClientWidth >= ClientHeight);
+
+  if Mode = PaneBoth then
+  begin
+    FLocalPane.Visible := True;
+    FRemotePane.Visible := True;
+    if FBodyWide then
+    begin
+      RailW := Px(112);
+      PaneW := (BodyW - RailW - Gap * 2) div 2;
+      if PaneW < Px(180) then
+        PaneW := Px(180);
+      FLocalPane.SetBounds(BodyLeft, BodyTop, PaneW, BodyH);
+      RailX := BodyLeft + PaneW + Gap;
+      RailY := BodyTop + Px(64);
+      FRemotePane.SetBounds(RailX + RailW + Gap, BodyTop, PaneW, BodyH);
+      if FRemotePane.Left + FRemotePane.Width > BodyRight then
+        FRemotePane.Width := Max(Px(120), BodyRight - FRemotePane.Left);
+      FUploadBtn.Visible := True;
+      FServeBtn.Visible := True;
+      FDownloadBtn.Visible := True;
+      FUploadBtn.SetBounds(RailX, RailY, RailW, Px(56));
+      FServeBtn.SetBounds(RailX, RailY + Px(66), RailW, Px(56));
+      FDownloadBtn.SetBounds(RailX, RailY + Px(132), RailW, Px(56));
+      FRailHint.Visible := BodyH >= Px(290);
+      if FRailHint.Visible then
+        FRailHint.SetBounds(RailX - Px(2), RailY + Px(194), RailW + Px(4), Px(60));
+      FUploadBtn.Icon := fiArrowRight;
+      FUploadBtn.IconPosition := fipRight;
+      FDownloadBtn.Icon := fiArrowLeft;
+      FDownloadBtn.IconPosition := fipLeft;
+    end
+    else
+    begin
+      RailH := Px(52);
+      PaneH := (BodyH - RailH - Gap * 2) div 2;
+      if PaneH < Px(110) then
+        PaneH := Px(110);
+      RemoteY := BodyTop;
+      RailY := RemoteY + PaneH + Gap;
+      LocalY := RailY + RailH + Gap;
+      FRemotePane.SetBounds(BodyLeft, RemoteY, BodyW, PaneH);
+      FLocalPane.SetBounds(BodyLeft, LocalY, BodyW, Max(Px(90), BodyBottom - LocalY));
+      FUploadBtn.Visible := True;
+      FServeBtn.Visible := True;
+      FDownloadBtn.Visible := True;
+      BtnW := (BodyW - Gap * 2) div 3;
+      FUploadBtn.SetBounds(BodyLeft, RailY, BtnW, RailH);
+      FServeBtn.SetBounds(BodyLeft + BtnW + Gap, RailY, BtnW, RailH);
+      FDownloadBtn.SetBounds(BodyLeft + (BtnW + Gap) * 2, RailY, BodyW - (BtnW + Gap) * 2, RailH);
+      FUploadBtn.Icon := fiArrowUp;
+      FUploadBtn.IconPosition := fipRight;
+      FDownloadBtn.Icon := fiArrowDown;
+      FDownloadBtn.IconPosition := fipLeft;
+      FRailHint.Visible := False;
+    end;
+  end
+  else
+  begin
+    FUploadBtn.Visible := False;
+    FServeBtn.Visible := False;
+    FDownloadBtn.Visible := False;
+    FRailHint.Visible := False;
+    if Mode = PaneLocal then
+    begin
+      FLocalPane.Visible := True;
+      FRemotePane.Visible := False;
+      FLocalPane.SetBounds(BodyLeft, BodyTop, BodyW, BodyH);
+    end
+    else
+    begin
+      FLocalPane.Visible := False;
+      FRemotePane.Visible := True;
+      FRemotePane.SetBounds(BodyLeft, BodyTop, BodyW, BodyH);
+    end;
+  end;
+  UpdateDropHints;
+end;
+
+procedure TPowerFTPMainForm.LayoutAll;
+begin
+  LayoutHeader;
+  LayoutFooter;
+  LayoutBody;
+  UpdateActionState;
+end;
+
+function TPowerFTPMainForm.StatusToneColor(ATone: TStatusTone): TColor;
+var
+  P: TThemePalette;
+begin
+  P := Palette;
+  case ATone of
+    stSuccess: Result := P.Success;
+    stBusy: Result := P.Accent;
+    stError: Result := P.Danger;
+  else
+    Result := P.TextMuted;
+  end;
+end;
+
+function TPowerFTPMainForm.FindSiteById(const AId: string): TSiteProfile;
+var
+  I: Integer;
+begin
+  Result := nil;
+  if (AId = '') or (FSites = nil) then
+    Exit;
+  for I := 0 to FSites.Count - 1 do
+    if SameText(TSiteProfile(FSites[I]).Id, AId) then
+      Exit(TSiteProfile(FSites[I]));
+end;
+
+function TPowerFTPMainForm.SiteIndexById(const AId: string): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  if (AId = '') or (FSites = nil) then
+    Exit;
+  for I := 0 to FSites.Count - 1 do
+    if SameText(TSiteProfile(FSites[I]).Id, AId) then
+      Exit(I);
+end;
+
+function TPowerFTPMainForm.CurrentSite: TSiteProfile;
+begin
+  Result := FindSiteById(FCurrentSiteId);
+  if (Result = nil) and FConnected and (FConnectedSite <> nil) and
+    SameText(FConnectedSite.Id, FCurrentSiteId) then
+    Result := FConnectedSite;
+end;
+
+procedure TPowerFTPMainForm.SaveSettingsSafe;
+begin
+  if (FStorage = nil) or (FSettings = nil) then
+    Exit;
+  try
+    FStorage.SaveSettings(FSettings);
+  except
+    // Persistence errors should not interrupt file operations or connection state.
+  end;
+end;
+
+procedure TPowerFTPMainForm.SaveWindowSettings;
+begin
+  if FSettings = nil then
+    Exit;
+  if WindowState = wsNormal then
+  begin
+    FSettings.WindowWidth := Width;
+    FSettings.WindowHeight := Height;
+  end;
+  FSettings.Maximized := WindowState = wsMaximized;
+end;
+
+procedure TPowerFTPMainForm.SyncCurrentSiteId;
+begin
+  if FindSiteById(FCurrentSiteId) = nil then
+  begin
+    if FConnected and (FConnectedSite <> nil) then
+      FCurrentSiteId := FConnectedSite.Id
+    else if (FSites <> nil) and (FSites.Count > 0) then
+      FCurrentSiteId := TSiteProfile(FSites[0]).Id
+    else
+      FCurrentSiteId := '';
+  end;
+  FSettings.LastSiteId := FCurrentSiteId;
+end;
+
+procedure TPowerFTPMainForm.RefreshStatusLabel;
+begin
+  if FStatusLabel = nil then
+    Exit;
+  if FQueue <> nil then
+  begin
+    if FQueue.Busy then
+      Exit;
+  end;
+  FStatusLabel.Caption := FBaseStatusText;
+  FStatusLabel.Font.Color := StatusToneColor(FBaseStatusTone);
+end;
+
+procedure TPowerFTPMainForm.SetStatus(const AText: string; ATone: TStatusTone);
+begin
+  FBaseStatusText := AText;
+  FBaseStatusTone := ATone;
+  if FStatusLabel <> nil then
+    RefreshStatusLabel;
+end;
+
+procedure TPowerFTPMainForm.UpdateHeader;
+var
+  Site: TSiteProfile;
+begin
+  if FSiteBtn = nil then
+    Exit;
+  Site := CurrentSite;
+  if Site <> nil then
+    FSiteBtn.Caption := Site.Name
+  else
+    FSiteBtn.Caption := 'Add a site';
+  FSiteBtn.Enabled := not FConnected;
+  if FConnected then
+  begin
+    FConnectBtn.Caption := 'Disconnect';
+    FConnectBtn.ButtonStyle := fbsSecondary;
+    FConnectBtn.Icon := fiClose;
+  end
+  else
+  begin
+    FConnectBtn.Caption := 'Connect';
+    FConnectBtn.ButtonStyle := fbsPrimary;
+    FConnectBtn.Icon := fiNone;
+  end;
+  FHiddenToggle.Checked := FSettings.ShowHiddenFiles;
+  FPanesBtn.Caption := PaneModeDisplayName(FSettings.PaneMode);
+  UpdateActionState;
+end;
+
+procedure TPowerFTPMainForm.UpdateActionState;
+var
+  BothMode: Boolean;
+begin
+  if FUploadBtn = nil then
+    Exit;
+  BothMode := PaneModeNormalize(FSettings.PaneMode) = PaneBoth;
+  FUploadBtn.Enabled := FConnected and BothMode;
+  FDownloadBtn.Enabled := FConnected and BothMode;
+  FServeBtn.Enabled := BothMode;
+  FSiteBtn.Enabled := not FConnected;
+  FQueueBtn.Enabled := FQueue <> nil;
+  FCancelBtn.Enabled := FQueue <> nil;
+end;
+
+procedure TPowerFTPMainForm.UpdateServerState;
+var
+  IsRunning: Boolean;
+begin
+  if FServeBtn = nil then
+    Exit;
+  IsRunning := (FServerForm <> nil) and FServerForm.ServerRunning;
+  if IsRunning then
+  begin
+    FServeBtn.Caption := 'Serving';
+    FServeBtn.ButtonStyle := fbsAccentSoft;
+    FServeBtn.Icon := fiServe;
+  end
+  else
+  begin
+    FServeBtn.Caption := 'Serve';
+    FServeBtn.ButtonStyle := fbsSecondary;
+    FServeBtn.Icon := fiServe;
+  end;
+end;
+
+procedure TPowerFTPMainForm.UpdateDropHints;
+begin
+  if FLocalPane <> nil then
+    FLocalPane.SetDropHintText('Drop files here to copy');
+  if FRemotePane <> nil then
+    FRemotePane.SetDropHintText('Drop files here to upload');
+end;
+
+procedure TPowerFTPMainForm.SetPaneMode(const AMode: string; Persist: Boolean);
+var
+  NewMode: string;
+begin
+  NewMode := PaneModeNormalize(AMode);
+  if FSettings.PaneMode = NewMode then
+    ; // still refresh visibility and layout
+  FSettings.PaneMode := NewMode;
+  FSettings.ShowRemotePane := NewMode <> PaneLocal;
+  if FSiteBtn <> nil then
+    FPanesBtn.Caption := PaneModeDisplayName(NewMode);
+  if Persist then
+    SaveSettingsSafe;
+  LayoutAll;
+end;
+
+
+procedure TPowerFTPMainForm.NewSiteFlow;
+var
+  NewSite: TSiteProfile;
+  Names: TStringList;
+  I: Integer;
+  Err: string;
+begin
+  if FConnected then
+    Exit;
+  NewSite := nil;
+  if not SiteEditorDialog(Self, nil, NewSite) then
+    Exit;
+  Names := TStringList.Create;
+  try
+    Names.CaseSensitive := False;
+    for I := 0 to FSites.Count - 1 do
+      Names.Add(TSiteProfile(FSites[I]).Name);
+    NewSite.Name := MakeUniqueName(NewSite.Name, Names);
+  finally
+    Names.Free;
+  end;
+  FSites.Add(NewSite);
+  try
+    FStorage.SaveSites(FSites);
+  except
+    on E: Exception do
+    begin
+      FSites.Delete(FSites.IndexOf(NewSite));
+      NewSite.Free;
+      ShowErrorDialog('Could not save site', E.Message);
+      Exit;
+    end;
+  end;
+  FCurrentSiteId := NewSite.Id;
+  FSettings.LastSiteId := FCurrentSiteId;
+  SaveSettingsSafe;
+  UpdateHeader;
+  SetStatus('Selected site: ' + NewSite.Name, stNormal);
+end;
+
+procedure TPowerFTPMainForm.SiteClicked(Sender: TObject);
+var
+  I: Integer;
+  P: TPoint;
+  Site: TSiteProfile;
+begin
+  if FConnected then
+    Exit;
+  FSiteMenu.ClearItems;
+  for I := 0 to FSites.Count - 1 do
+  begin
+    Site := TSiteProfile(FSites[I]);
+    FSiteMenu.AddItem(Site.Name, CmdSiteBase + I, '', SameText(Site.Id, FCurrentSiteId), True);
+  end;
+  if FSites.Count > 0 then
+    FSiteMenu.AddSeparator;
+  FSiteMenu.AddItem('New site...', CmdSiteNew);
+  FSiteMenu.AddItem('Manage saved sites', CmdSiteManage);
+  P := FSiteBtn.ClientToScreen(Point(0, FSiteBtn.Height));
+  FSiteMenu.ShowAt(P.X, P.Y + Px(2));
+end;
+
+procedure TPowerFTPMainForm.SiteMenuChosen(Command: Integer);
+var
+  I: Integer;
+  Site: TSiteProfile;
+begin
+  if Command = CmdSiteNew then
+  begin
+    NewSiteFlow;
+    Exit;
+  end;
+  if Command = CmdSiteManage then
+  begin
+    OpenSiteManager(False);
+    Exit;
+  end;
+  I := Command - CmdSiteBase;
+  if (I < 0) or (I >= FSites.Count) or FConnected then
+    Exit;
+  Site := TSiteProfile(FSites[I]);
+  FCurrentSiteId := Site.Id;
+  FSettings.LastSiteId := FCurrentSiteId;
+  SaveSettingsSafe;
+  UpdateHeader;
+  SetStatus('Selected site: ' + Site.Name, stNormal);
+end;
+
+procedure TPowerFTPMainForm.OpenSiteManager(StartNew: Boolean);
+var
+  WasConnected: Boolean;
+  ActiveId: string;
+  DialogOk: Boolean;
+  Site: TSiteProfile;
+begin
+  if StartNew then
+  begin
+    NewSiteFlow;
+    Exit;
+  end;
+  WasConnected := FConnected;
+  if FConnectedSite <> nil then
+    ActiveId := FConnectedSite.Id
+  else
+    ActiveId := '';
+  DialogOk := SitesManagerDialog(Self, FSites, FStorage, FCurrentSiteId);
+  if WasConnected and (ActiveId <> '') and (not SameText(FCurrentSiteId, ActiveId)) then
+  begin
+    if DialogOk then
+      ShowInfoDialog('Still connected', 'Disconnect from the current site before switching to another saved site.');
+    FCurrentSiteId := ActiveId;
+    FSettings.LastSiteId := ActiveId;
+  end;
+  SyncCurrentSiteId;
+  SaveSettingsSafe;
+  UpdateHeader;
+  Site := CurrentSite;
+  if (not WasConnected) and DialogOk and (Site <> nil) then
+    SetStatus('Selected site: ' + Site.Name, stNormal);
+end;
+
+procedure TPowerFTPMainForm.ConnectClicked(Sender: TObject);
+begin
+  if FConnected then
+  begin
+    if (FQueue <> nil) and FQueue.Busy then
+    begin
+      ShowInfoDialog('Transfers are running', 'Wait for the queue to finish, or cancel the current transfer before disconnecting.');
+      Exit;
+    end;
+    DisconnectCurrent;
+    SetStatus('Disconnected.', stNormal);
+    SaveSettingsSafe;
+    Exit;
+  end;
+  ConnectCurrentSite;
+end;
+
+procedure TPowerFTPMainForm.ConnectCurrentSite;
+var
+  Site, ConnectedSite: TSiteProfile;
+  Client: TFTPClient;
+  Ok: Boolean;
+  Err: string;
+begin
+  if FConnected then
+    Exit;
+  if CurrentSite = nil then
+  begin
+    if FSites.Count = 0 then
+      OpenSiteManager(True)
+    else
+      OpenSiteManager(False);
+    if CurrentSite = nil then
+      Exit;
+  end;
+  if PaneModeNormalize(FSettings.PaneMode) = PaneLocal then
+    SetPaneMode(PaneBoth, True);
+  Site := CurrentSite.Clone;
+  Client := nil;
+  Ok := False;
+  Err := '';
+  try
+    Client := TFTPClient.Create(Site);
+    SetStatus('Connecting to ' + Site.Host + '...', stBusy);
+    Application.ProcessMessages;
+    Screen.Cursor := crHourGlass;
+    try
+      Ok := Client.Connect;
+      Err := Client.LastError;
+    finally
+      Screen.Cursor := crDefault;
+    end;
+    if not Ok then
+    begin
+      Client.Free;
+      Client := nil;
+      Site.Free;
+      Site := nil;
+      SetStatus('Connection failed.', stError);
+      UpdateHeader;
+      ShowErrorDialog('Could not connect', Err);
+      Exit;
+    end;
+    ConnectedSite := Site;
+    Site := nil;
+    FRemoteClient := Client;
+    Client := nil;
+    FConnected := True;
+    FConnectedSite := ConnectedSite;
+    FRemotePath := FRemoteClient.CurrentPath;
+    if FRemotePath = '' then
+      FRemotePath := RemoteNormalizeDirectory(FConnectedSite.RemotePath);
+    FSettings.LastSiteId := FConnectedSite.Id;
+    SaveSettingsSafe;
+    UpdateHeader;
+    LoadRemote(FRemotePath, True, False);
+    SetStatus('Connected to ' + FConnectedSite.EndpointLabel + ' over ' + FConnectedSite.ProtocolLabel, stSuccess);
+    if DirectoryExists(FConnectedSite.LocalPath) then
+      LoadLocal(FConnectedSite.LocalPath, True, False, True);
+    if Err <> '' then
+      SetStatus(Err, stError);
+    if FRemotePane.Visible then
+      FRemotePane.FocusList;
+  finally
+    Client.Free;
+    Site.Free;
+  end;
+end;
+
+procedure TPowerFTPMainForm.DisconnectCurrent;
+begin
+  if FRemoteClient <> nil then
+  begin
+    try
+      FRemoteClient.Disconnect;
+    except
+    end;
+    FreeAndNil(FRemoteClient);
+  end;
+  FConnected := False;
+  FreeAndNil(FConnectedSite);
+  FRemotePath := '/';
+  if FRemotePane <> nil then
+    FRemotePane.SetDisconnected;
+  UpdateHeader;
+  if (not FClosing) and (FStatusLabel <> nil) then
+    SetStatus('Disconnected.', stNormal);
+end;
+
+procedure TPowerFTPMainForm.SitesClicked(Sender: TObject);
+begin
+  OpenSiteManager(False);
+end;
+
+procedure TPowerFTPMainForm.ExportClicked(Sender: TObject);
+var
+  IncludePasswords: Boolean;
+  Dlg: TSaveDialog;
+  Json: string;
+  FS: TFileStream;
+begin
+  if (FSites = nil) or (FSites.Count = 0) then
+  begin
+    ShowInfoDialog('Export sites', 'There are no saved sites to export.');
+    Exit;
+  end;
+  if not ExportOptionsDialog(IncludePasswords) then
+    Exit;
+  Dlg := TSaveDialog.Create(Self);
+  try
+    Dlg.Title := 'Export PowerFTP sites';
+    Dlg.Filter := 'PowerFTP sites (*.json)|*.json|All files (*.*)|*.*';
+    Dlg.DefaultExt := 'json';
+    Dlg.FileName := 'PowerFTP-sites.json';
+    if not Dlg.Execute then
+      Exit;
+    try
+      Json := FStorage.ExportSitesJson(FSites, IncludePasswords);
+      FS := TFileStream.Create(Dlg.FileName, fmCreate);
+      try
+        if Length(Json) > 0 then
+          FS.WriteBuffer(Json[1], Length(Json));
+      finally
+        FS.Free;
+      end;
+      SetStatus('Exported saved sites.', stSuccess);
+      ShowInfoDialog('Sites exported', 'The sites were exported to:' + LineEnding + Dlg.FileName);
+    except
+      on E: Exception do
+        ShowErrorDialog('Could not export sites', E.Message);
+    end;
+  finally
+    Dlg.Free;
+  end;
+end;
+
+procedure TPowerFTPMainForm.HiddenChanged(Sender: TObject);
+begin
+  FSettings.ShowHiddenFiles := FHiddenToggle.Checked;
+  FLocalPane.SetShowHidden(FHiddenToggle.Checked);
+  FRemotePane.SetShowHidden(FHiddenToggle.Checked);
+  SaveSettingsSafe;
+end;
+
+procedure TPowerFTPMainForm.PanesClicked(Sender: TObject);
+var
+  P: TPoint;
+  Mode: string;
+begin
+  Mode := PaneModeNormalize(FSettings.PaneMode);
+  FPanesMenu.ClearItems;
+  FPanesMenu.AddItem('Both', CmdPaneBoth, '', Mode = PaneBoth);
+  FPanesMenu.AddItem('Local', CmdPaneLocal, '', Mode = PaneLocal);
+  FPanesMenu.AddItem('Remote', CmdPaneRemote, '', Mode = PaneRemote);
+  P := FPanesBtn.ClientToScreen(Point(0, FPanesBtn.Height));
+  FPanesMenu.ShowAt(P.X, P.Y + Px(2));
+end;
+
+procedure TPowerFTPMainForm.PanesMenuChosen(Command: Integer);
+begin
+  case Command of
+    CmdPaneBoth: SetPaneMode(PaneBoth, True);
+    CmdPaneLocal: SetPaneMode(PaneLocal, True);
+    CmdPaneRemote: SetPaneMode(PaneRemote, True);
+  end;
+end;
+
+procedure TPowerFTPMainForm.ThemeChanged(Sender: TObject);
+var
+  NewTheme: string;
+begin
+  if FThemeSeg.SelectedIndex = 0 then
+    NewTheme := ThemeLight
+  else if FThemeSeg.SelectedIndex = 1 then
+    NewTheme := ThemeDark
+  else
+    Exit;
+  FSettings.Theme := NewTheme;
+  SetThemeByName(NewTheme);
+  ApplyTheme;
+  SaveSettingsSafe;
+end;
+
+procedure TPowerFTPMainForm.SettingsClicked(Sender: TObject);
+var
+  OldTheme: string;
+  OldHidden: Boolean;
+  OldZoom: Integer;
+begin
+  OldTheme := FSettings.Theme;
+  OldHidden := FSettings.ShowHiddenFiles;
+  OldZoom := FSettings.ZoomPercent;
+  if not RunSettingsDialog(Self, FSettings) then
+    Exit;
+  if not SameText(OldTheme, FSettings.Theme) then
+  begin
+    SetThemeByName(FSettings.Theme);
+    ApplyTheme;
+  end;
+  if OldHidden <> FSettings.ShowHiddenFiles then
+  begin
+    FHiddenToggle.Checked := FSettings.ShowHiddenFiles;
+    FLocalPane.SetShowHidden(FSettings.ShowHiddenFiles);
+    FRemotePane.SetShowHidden(FSettings.ShowHiddenFiles);
+  end;
+  SaveSettingsSafe;
+  UpdateHeader;
+  SetStatus('Settings saved.', stSuccess);
+  if OldZoom <> FSettings.ZoomPercent then
+    ShowInfoDialog('Restart required', 'The new app zoom level will take effect after PowerFTP restarts.');
+end;
+
+function TPowerFTPMainForm.LoadLocal(const APath: string; Persist, Announce, ClearFilter: Boolean): Boolean;
+var
+  Raw, Full, Err: string;
+  Entries: TList;
+  ItemCount: Integer;
+begin
+  Result := False;
+  Raw := Trim(APath);
+  if (Length(Raw) >= 2) and (Raw[1] = '"') and (Raw[Length(Raw)] = '"') then
+    Raw := Trim(Copy(Raw, 2, Length(Raw) - 2));
+  if Raw = '' then
+  begin
+    ShowErrorDialog('Can''t open local folder', 'Enter a folder path.');
+    Exit;
+  end;
+  if not FilenameIsAbsolute(Raw) then
+    Raw := IncludeTrailingPathDelimiter(FLocalPath) + Raw;
+  try
+    Full := ExpandFileName(Raw);
+  except
+    Full := Raw;
+  end;
+  if not DirectoryExists(Full) then
+  begin
+    Err := 'The folder does not exist: ' + Full;
+    if (not FClosing) then
+      ShowErrorDialog('Can''t open local folder', Err);
+    if not FQueue.Busy then
+      SetStatus(Err, stError);
+    Exit;
+  end;
+  Entries := TList.Create;
+  Screen.Cursor := crHourGlass;
+  try
+    if not ListLocalDirectory(Full, True, Entries, Err) then
+    begin
+      Entries.Free;
+      if not FClosing then
+        ShowErrorDialog('Can''t open local folder', Err);
+      if not FQueue.Busy then
+        SetStatus(Err, stError);
+      Exit;
+    end;
+  finally
+    Screen.Cursor := crDefault;
+  end;
+  ItemCount := Entries.Count;
+  FLocalPath := Full;
+  FLocalPane.SetEntries(Full, Entries, True, ClearFilter);
+  FSettings.LocalPath := Full;
+  if Persist then
+    SaveSettingsSafe;
+  if Announce and not FQueue.Busy then
+  begin
+    if ItemCount = 1 then
+      SetStatus('1 item in local folder.', stNormal)
+    else if ItemCount = 0 then
+      SetStatus('Local folder is empty.', stNormal)
+    else
+      SetStatus(IntToStr(ItemCount) + ' items in local folder.', stNormal);
+  end;
+  Result := True;
+end;
+
+function TPowerFTPMainForm.LoadRemote(const APath: string; ClearFilter, Announce: Boolean): Boolean;
+var
+  Target, Err: string;
+  Entries: TList;
+  ItemCount: Integer;
+begin
+  Result := False;
+  if not FConnected or (FRemoteClient = nil) then
+  begin
+    if FRemotePane <> nil then
+      FRemotePane.SetDisconnected;
+    Exit;
+  end;
+  Target := Trim(APath);
+  if Target = '' then
+    Target := '/';
+  if (Target = '') or (Target[1] <> '/') then
+    Target := RemoteNormalizeDirectory(FRemotePath) + Target;
+  Target := RemoteNormalizeDirectory(Target);
+  Entries := TList.Create;
+  Screen.Cursor := crHourGlass;
+  try
+    if not FRemoteClient.ListDirectory(Target, Entries, Err) then
+    begin
+      Entries.Free;
+      if not FClosing then
+        ShowErrorDialog('Can''t open remote folder', Err);
+      if not FQueue.Busy then
+        SetStatus('Could not open the remote folder.', stError);
+      Exit;
+    end;
+  finally
+    Screen.Cursor := crDefault;
+  end;
+  ItemCount := Entries.Count;
+  FRemotePath := Target;
+  FRemotePane.SetEntries(Target, Entries, True, ClearFilter);
+  if Announce and not FQueue.Busy then
+  begin
+    if ItemCount = 1 then
+      SetStatus('1 item in remote folder.', stNormal)
+    else if ItemCount = 0 then
+      SetStatus('Remote folder is empty.', stNormal)
+    else
+      SetStatus(IntToStr(ItemCount) + ' items in remote folder.', stNormal);
+  end;
+  Result := True;
+end;
+
+procedure TPowerFTPMainForm.PaneNavigate(Sender: TObject; const Path: string);
+begin
+  if TFilePane(Sender).LocalMode then
+    LoadLocal(Path, True, True, True)
+  else if FConnected then
+    LoadRemote(Path, True, True)
+  else
+    SetStatus('Not connected.', stError);
+end;
+
+procedure TPowerFTPMainForm.PaneUp(Sender: TObject);
+begin
+  if TFilePane(Sender).LocalMode then
+    LocalUp
+  else
+    RemoteUp;
+end;
+
+procedure TPowerFTPMainForm.PaneRefresh(Sender: TObject);
+begin
+  if TFilePane(Sender).LocalMode then
+    LoadLocal(FLocalPath, False, True, False)
+  else if FConnected then
+    LoadRemote(FRemotePath, False, True)
+  else
+    SetStatus('Not connected.', stError);
+end;
+
+procedure TPowerFTPMainForm.PaneNewFolder(Sender: TObject);
+begin
+  if TFilePane(Sender).LocalMode then
+    LocalNewFolder
+  else
+    RemoteNewFolder;
+end;
+
+procedure TPowerFTPMainForm.PaneRename(Sender: TObject);
+begin
+  if TFilePane(Sender).LocalMode then
+    LocalRename
+  else
+    RemoteRename;
+end;
+
+procedure TPowerFTPMainForm.PaneDelete(Sender: TObject);
+begin
+  if TFilePane(Sender).LocalMode then
+    LocalDelete
+  else
+    RemoteDelete;
+end;
+
+procedure TPowerFTPMainForm.PaneActivate(Sender: TObject; Entry: TFileEntry);
+begin
+  if Entry = nil then
+    Exit;
+  if TFilePane(Sender).LocalMode then
+    LocalActivate(Entry)
+  else
+    RemoteActivate(Entry);
+end;
+
+procedure TPowerFTPMainForm.PaneSelectionChanged(Sender: TObject);
+begin
+  UpdateActionState;
+end;
+
+procedure TPowerFTPMainForm.PaneTreeRequest(Sender: TObject);
+begin
+  OpenTree(TFilePane(Sender));
+end;
+
+procedure TPowerFTPMainForm.LocalUp;
+var
+  ParentPath: string;
+begin
+  ParentPath := LocalParentDirectory(FLocalPath);
+  if SameText(ExcludeTrailingPathDelimiter(ParentPath), ExcludeTrailingPathDelimiter(FLocalPath)) and
+    (Length(FLocalPath) <= 3) then
+  begin
+    SetStatus('Already at the top of this drive.', stNormal);
+    Exit;
+  end;
+  if ParentPath = '' then
+  begin
+    SetStatus('Already at the top of this drive.', stNormal);
+    Exit;
+  end;
+  LoadLocal(ParentPath, True, True, True);
+end;
+
+procedure TPowerFTPMainForm.RemoteUp;
+var
+  ParentPath: string;
+begin
+  if not FConnected then
+    Exit;
+  ParentPath := ParentRemoteDirectory(FRemotePath);
+  if ParentPath = RemoteNormalizeDirectory(FRemotePath) then
+    Exit;
+  LoadRemote(ParentPath, True, True);
+end;
+
+procedure TPowerFTPMainForm.LocalNewFolder;
+var
+  FolderName, Err, Target: string;
+begin
+  if not InputDialog('New folder', 'Create a new folder inside:' + LineEnding + FLocalPath,
+    'New folder', 'Create', FolderName) then
+    Exit;
+  FolderName := Trim(FolderName);
+  if not ValidateLocalName(FolderName, Err) then
+  begin
+    ShowErrorDialog('Folder name', Err);
+    Exit;
+  end;
+  Target := IncludeTrailingPathDelimiter(FLocalPath) + FolderName;
+  if FileExists(Target) or DirectoryExists(Target) then
+  begin
+    ShowErrorDialog('Already exists', 'An item named "' + FolderName + '" already exists in this folder.');
+    Exit;
+  end;
+  Screen.Cursor := crHourGlass;
+  try
+    if not CreateDir(Target) then
+    begin
+      ShowErrorDialog('Could not create folder', 'Could not create the folder: ' + Target);
+      Exit;
+    end;
+  finally
+    Screen.Cursor := crDefault;
+  end;
+  SetStatus('Created folder "' + FolderName + '".', stSuccess);
+  LoadLocal(FLocalPath, False, False, False);
+end;
+
+procedure TPowerFTPMainForm.RemoteNewFolder;
+var
+  FolderName, Err: string;
+begin
+  if not FConnected or (FRemoteClient = nil) then
+  begin
+    SetStatus('Not connected.', stError);
+    Exit;
+  end;
+  if not InputDialog('New remote folder', 'Create a new folder inside:' + LineEnding + FRemotePath,
+    'New folder', 'Create', FolderName) then
+    Exit;
+  FolderName := Trim(FolderName);
+  if not ValidateRemoteName(FolderName, Err) then
+  begin
+    ShowErrorDialog('Folder name', Err);
+    Exit;
+  end;
+  if FRemotePane.EntryByName(FolderName) <> nil then
+  begin
+    ShowErrorDialog('Already exists', 'An item named "' + FolderName + '" already exists in this folder.');
+    Exit;
+  end;
+  Screen.Cursor := crHourGlass;
+  try
+    if not FRemoteClient.MakeDirectory(CombineRemoteDirectory(FRemotePath, FolderName), Err) then
+    begin
+      ShowErrorDialog('Could not create remote folder', Err);
+      Exit;
+    end;
+  finally
+    Screen.Cursor := crDefault;
+  end;
+  SetStatus('Created remote folder "' + FolderName + '".', stSuccess);
+  LoadRemote(FRemotePath, False, False);
+end;
+
+function TPowerFTPMainForm.ValidateLocalName(const AName: string; out Error: string): Boolean;
+const
+  Reserved: array[0..21] of string = ('CON', 'PRN', 'AUX', 'NUL',
+    'COM1', 'COM2', 'COM3', 'COM4', 'COM5', 'COM6', 'COM7', 'COM8', 'COM9',
+    'LPT1', 'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9');
+var
+  I: Integer;
+  Stem: string;
+  DotPos: Integer;
+begin
+  Error := '';
+  Result := False;
+  if AName = '' then
+  begin
+    Error := 'Enter a name.';
+    Exit;
+  end;
+  if (AName = '.') or (AName = '..') then
+  begin
+    Error := 'That name is reserved.';
+    Exit;
+  end;
+  for I := 1 to Length(AName) do
+  begin
+    if (AName[I] in ['\', '/', ':', '*', '?', '"', '<', '>', '|']) or (Ord(AName[I]) < 32) then
+    begin
+      Error := 'A name cannot contain any of: \ / : * ? " < > |';
+      Exit;
+    end;
+  end;
+  if (AName[Length(AName)] = '.') or (AName[Length(AName)] = ' ') then
+  begin
+    Error := 'A name cannot end with a dot or a space.';
+    Exit;
+  end;
+  Stem := UpperCase(AName);
+  DotPos := Pos('.', Stem);
+  if DotPos > 0 then
+    Stem := Copy(Stem, 1, DotPos - 1);
+  for I := Low(Reserved) to High(Reserved) do
+    if Stem = Reserved[I] then
+    begin
+      Error := 'That name is reserved by Windows.';
+      Exit;
+    end;
+  Result := True;
+end;
+
+function TPowerFTPMainForm.ValidateRemoteName(const AName: string; out Error: string): Boolean;
+begin
+  Error := '';
+  Result := False;
+  if AName = '' then
+  begin
+    Error := 'Enter a name.';
+    Exit;
+  end;
+  if (AName = '.') or (AName = '..') then
+  begin
+    Error := 'That name is reserved.';
+    Exit;
+  end;
+  if (Pos('/', AName) > 0) or (Pos('\', AName) > 0) or (Pos(#13, AName) > 0) or (Pos(#10, AName) > 0) then
+  begin
+    Error := 'A remote name cannot contain / or \.';
+    Exit;
+  end;
+  Result := True;
+end;
+
+procedure TPowerFTPMainForm.LocalRename;
+var
+  Entries: TList;
+  Entry: TFileEntry;
+  NewName, Err, OldPath, NewPath, Temp: string;
+  CaseOnly: Boolean;
+begin
+  Entries := TList.Create;
+  try
+    FLocalPane.GetActionEntries(Entries);
+    if Entries.Count = 0 then
+    begin
+      SetStatus('Check or highlight an item to rename.', stNormal);
+      Exit;
+    end;
+    if Entries.Count > 1 then
+    begin
+      SetStatus('Select a single item to rename.', stNormal);
+      Exit;
+    end;
+    Entry := TFileEntry(Entries[0]);
+    if not InputDialog('Rename item', 'Enter a new name for:' + LineEnding + Entry.Name, Entry.Name, 'Rename', NewName) then
+      Exit;
+    if NewName = Entry.Name then
+      Exit;
+    if not ValidateLocalName(NewName, Err) then
+    begin
+      ShowErrorDialog('Name', Err);
+      Exit;
+    end;
+    OldPath := IncludeTrailingPathDelimiter(FLocalPath) + Entry.Name;
+    NewPath := IncludeTrailingPathDelimiter(FLocalPath) + NewName;
+    CaseOnly := SameText(Entry.Name, NewName) and (Entry.Name <> NewName);
+    if (not CaseOnly) and (FileExists(NewPath) or DirectoryExists(NewPath)) then
+    begin
+      ShowErrorDialog('Already exists', 'An item named "' + NewName + '" already exists in this folder.');
+      Exit;
+    end;
+    Screen.Cursor := crHourGlass;
+    try
+      if CaseOnly then
+      begin
+        Temp := NewPath + '.powerftp-rename-' + SiteId;
+        if not RenameFile(OldPath, Temp) then
+        begin
+          ShowErrorDialog('Could not rename item', 'Could not rename "' + Entry.Name + '".');
+          Exit;
+        end;
+        if not RenameFile(Temp, NewPath) then
+        begin
+          RenameFile(Temp, OldPath);
+          ShowErrorDialog('Could not rename item', 'Could not rename "' + Entry.Name + '".');
+          Exit;
+        end;
+      end
+      else if not RenameFile(OldPath, NewPath) then
+      begin
+        ShowErrorDialog('Could not rename item', 'Could not rename "' + Entry.Name + '".');
+        Exit;
+      end;
+    finally
+      Screen.Cursor := crDefault;
+    end;
+    SetStatus('Renamed "' + Entry.Name + '" to "' + NewName + '".', stSuccess);
+    LoadLocal(FLocalPath, False, False, False);
+  finally
+    Entries.Free;
+  end;
+end;
+
+procedure TPowerFTPMainForm.RemoteRename;
+var
+  Entries: TList;
+  Entry: TFileEntry;
+  NewName, Err, OldPath, NewPath: string;
+begin
+  if not FConnected or (FRemoteClient = nil) then
+  begin
+    SetStatus('Not connected.', stError);
+    Exit;
+  end;
+  Entries := TList.Create;
+  try
+    FRemotePane.GetActionEntries(Entries);
+    if Entries.Count = 0 then
+    begin
+      SetStatus('Check or highlight a remote item to rename.', stNormal);
+      Exit;
+    end;
+    if Entries.Count > 1 then
+    begin
+      SetStatus('Select a single remote item to rename.', stNormal);
+      Exit;
+    end;
+    Entry := TFileEntry(Entries[0]);
+    if not InputDialog('Rename remote item', 'Enter a new name for:' + LineEnding + Entry.Name, Entry.Name, 'Rename', NewName) then
+      Exit;
+    if NewName = Entry.Name then
+      Exit;
+    if not ValidateRemoteName(NewName, Err) then
+    begin
+      ShowErrorDialog('Name', Err);
+      Exit;
+    end;
+    if (not SameText(Entry.Name, NewName)) and (FRemotePane.EntryByName(NewName) <> nil) then
+    begin
+      ShowErrorDialog('Already exists', 'An item named "' + NewName + '" already exists in this folder.');
+      Exit;
+    end;
+    OldPath := CombineRemotePath(FRemotePath, Entry.Name);
+    NewPath := CombineRemotePath(FRemotePath, Name);
+    Screen.Cursor := crHourGlass;
+    try
+      if not FRemoteClient.RenameItem(OldPath, NewPath, Err) then
+      begin
+        ShowErrorDialog('Could not rename remote item', Err);
+        Exit;
+      end;
+    finally
+      Screen.Cursor := crDefault;
+    end;
+    SetStatus('Renamed remote item to "' + NewName + '".', stSuccess);
+    LoadRemote(FRemotePath, False, False);
+  finally
+    Entries.Free;
+  end;
+end;
+
+function TPowerFTPMainForm.FailureText(Errors: TStrings): string;
+var
+  I, Shown: Integer;
+begin
+  if Errors.Count = 1 then
+    Result := '1 item could not be deleted:'
+  else
+    Result := IntToStr(Errors.Count) + ' items could not be deleted:';
+  Result := Result + LineEnding + LineEnding;
+  Shown := Min(8, Errors.Count);
+  for I := 0 to Shown - 1 do
+  begin
+    if I > 0 then
+      Result := Result + LineEnding;
+    Result := Result + Errors[I];
+  end;
+  if Errors.Count > Shown then
+    Result := Result + LineEnding + '... and ' + IntToStr(Errors.Count - Shown) + ' more.';
+  Result := Result + LineEnding + LineEnding +
+    'The rest of the selection was still processed. Close any program using the failed items or check their permissions, then try again.';
+end;
+
+procedure TPowerFTPMainForm.LocalDelete;
+var
+  Entries: TList;
+  Paths, Errors: TStringList;
+  I: Integer;
+  Entry: TFileEntry;
+  MessageText: string;
+begin
+  Entries := TList.Create;
+  Paths := TStringList.Create;
+  Errors := TStringList.Create;
+  try
+    FLocalPane.GetActionEntries(Entries);
+    if Entries.Count = 0 then
+    begin
+      SetStatus('Check or highlight items to delete.', stNormal);
+      Exit;
+    end;
+    if Entries.Count = 1 then
+      MessageText := 'Permanently delete 1 item from:' + LineEnding + FLocalPath
+    else
+      MessageText := 'Permanently delete ' + IntToStr(Entries.Count) + ' items from:' + LineEnding + FLocalPath;
+    MessageText := MessageText + LineEnding + LineEnding + 'Folders and their contents will be deleted. This cannot be undone.';
+    if not ConfirmDialog('Delete local items', MessageText, 'Delete', True) then
+      Exit;
+    for I := 0 to Entries.Count - 1 do
+    begin
+      Entry := TFileEntry(Entries[I]);
+      Paths.Add(IncludeTrailingPathDelimiter(FLocalPath) + Entry.Name);
+    end;
+    Screen.Cursor := crHourGlass;
+    try
+      DeleteLocalPaths(Paths, Errors);
+    finally
+      Screen.Cursor := crDefault;
+    end;
+    LoadLocal(FLocalPath, False, False, False);
+    if Errors.Count > 0 then
+    begin
+      ShowErrorDialog('Could not delete every local item', FailureText(Errors));
+      SetStatus('Some local items could not be deleted.', stError);
+    end
+    else
+      SetStatus('Deleted local items.', stSuccess);
+  finally
+    Errors.Free;
+    Paths.Free;
+    Entries.Free;
+  end;
+end;
+
+procedure TPowerFTPMainForm.RemoteDelete;
+var
+  Entries: TList;
+  Errors: TStringList;
+  I: Integer;
+  Entry: TFileEntry;
+  Err, MessageText, Target: string;
+begin
+  if not FConnected or (FRemoteClient = nil) then
+  begin
+    SetStatus('Not connected.', stError);
+    Exit;
+  end;
+  Entries := TList.Create;
+  Errors := TStringList.Create;
+  try
+    FRemotePane.GetActionEntries(Entries);
+    if Entries.Count = 0 then
+    begin
+      SetStatus('Check or highlight remote items to delete.', stNormal);
+      Exit;
+    end;
+    if Entries.Count = 1 then
+      MessageText := 'Permanently delete 1 item from:' + LineEnding + FRemotePath
+    else
+      MessageText := 'Permanently delete ' + IntToStr(Entries.Count) + ' items from:' + LineEnding + FRemotePath;
+    MessageText := MessageText + LineEnding + LineEnding + 'Folders and their contents will be deleted from the server. This cannot be undone.';
+    if not ConfirmDialog('Delete remote items', MessageText, 'Delete', True) then
+      Exit;
+    Screen.Cursor := crHourGlass;
+    try
+      for I := 0 to Entries.Count - 1 do
+      begin
+        Entry := TFileEntry(Entries[I]);
+        if Entry.IsDirectory then
+        begin
+          Target := CombineRemoteDirectory(FRemotePath, Entry.Name);
+          if not FRemoteClient.DeleteTree(Target, Err) then
+            Errors.Add(Target + '  -  ' + Trim(Err));
+        end
+        else
+        begin
+          Target := CombineRemotePath(FRemotePath, Entry.Name);
+          if not FRemoteClient.RemoveFile(Target, Err) then
+            Errors.Add(Target + '  -  ' + Err);
+        end;
+      end;
+    finally
+      Screen.Cursor := crDefault;
+    end;
+    LoadRemote(FRemotePath, False, False);
+    if Errors.Count > 0 then
+    begin
+      ShowErrorDialog('Could not delete every remote item', FailureText(Errors));
+      SetStatus('Some remote items could not be deleted.', stError);
+    end
+    else
+      SetStatus('Deleted remote items.', stSuccess);
+  finally
+    Errors.Free;
+    Entries.Free;
+  end;
+end;
+
+procedure TPowerFTPMainForm.LocalActivate(Entry: TFileEntry);
+begin
+  if Entry.IsDirectory then
+  begin
+    LoadLocal(IncludeTrailingPathDelimiter(FLocalPath) + Entry.Name, True, True, True);
+    Exit;
+  end;
+  if PaneModeNormalize(FSettings.PaneMode) = PaneLocal then
+    OpenLocalFile(IncludeTrailingPathDelimiter(FLocalPath) + Entry.Name)
+  else
+    StartUpload;
+end;
+
+procedure TPowerFTPMainForm.RemoteActivate(Entry: TFileEntry);
+begin
+  if Entry.IsDirectory then
+  begin
+    if FConnected then
+      LoadRemote(CombineRemoteDirectory(FRemotePath, Entry.Name), True, True);
+  end
+  else
+    StartDownload;
+end;
+
+procedure TPowerFTPMainForm.OpenLocalFile(const APath: string);
+begin
+  if not FileExists(APath) then
+  begin
+    ShowErrorDialog('Could not open file', 'The file no longer exists:' + LineEnding + APath);
+    Exit;
+  end;
+  if not OpenDocument(APath) then
+    ShowErrorDialog('Could not open file', 'No application is available to open:' + LineEnding + APath);
+end;
+
+procedure TPowerFTPMainForm.StartUpload;
+var
+  Entries: TList;
+  I, Conflicts, Count: Integer;
+  Entry: TFileEntry;
+  MessageText, LocalFull, RemoteTarget: string;
+begin
+  if not FConnected or (FConnectedSite = nil) then
+  begin
+    ShowInfoDialog('Not connected', 'Connect to a site before uploading files.');
+    Exit;
+  end;
+  Entries := TList.Create;
+  try
+    FLocalPane.GetActionEntries(Entries);
+    Count := Entries.Count;
+    if Count = 0 then
+    begin
+      SetStatus('Check or highlight local files to upload.', stNormal);
+      Exit;
+    end;
+    Conflicts := 0;
+    for I := 0 to Count - 1 do
+    begin
+      Entry := TFileEntry(Entries[I]);
+      if FRemotePane.EntryByName(Entry.Name) <> nil then
+        Inc(Conflicts);
+    end;
+    if Conflicts > 0 then
+    begin
+      if Conflicts = 1 then
+        MessageText := '1 item already exists in ' + FRemotePath
+      else
+        MessageText := IntToStr(Conflicts) + ' items already exist in ' + FRemotePath;
+      MessageText := MessageText + '. Uploading will overwrite those files and may merge folders. Continue?';
+      if not ConfirmDialog('Overwrite remote items?', MessageText, 'Overwrite', True) then
+        Exit;
+    end;
+    for I := 0 to Count - 1 do
+    begin
+      Entry := TFileEntry(Entries[I]);
+      LocalFull := IncludeTrailingPathDelimiter(FLocalPath) + Entry.Name;
+      if Entry.IsDirectory then
+      begin
+        RemoteTarget := CombineRemoteDirectory(FRemotePath, Entry.Name);
+        FQueue.EnqueueFolder(True, FConnectedSite, LocalFull, RemoteTarget, Entry.Name);
+      end
+      else
+      begin
+        RemoteTarget := CombineRemotePath(FRemotePath, Entry.Name);
+        FQueue.EnqueueFile(True, FConnectedSite, LocalFull, RemoteTarget, Entry.Name, Entry.Size);
+      end;
+    end;
+    FNeedRemoteRefresh := True;
+    FLocalPane.ClearActionSelection;
+    if Count = 1 then
+      SetStatus('Queued 1 upload.', stBusy)
+    else
+      SetStatus('Queued ' + IntToStr(Count) + ' uploads.', stBusy);
+  finally
+    Entries.Free;
+  end;
+end;
+
+procedure TPowerFTPMainForm.StartDownload;
+var
+  Entries: TList;
+  I, Count, Conflicts: Integer;
+  Entry: TFileEntry;
+  MessageText, LocalTarget, RemoteTarget, SafeName: string;
+begin
+  if not FConnected or (FConnectedSite = nil) then
+  begin
+    ShowInfoDialog('Not connected', 'Connect to a site before downloading files.');
+    Exit;
+  end;
+  Entries := TList.Create;
+  try
+    FRemotePane.GetActionEntries(Entries);
+    Count := Entries.Count;
+    if Count = 0 then
+    begin
+      SetStatus('Check or highlight remote files to download.', stNormal);
+      Exit;
+    end;
+    Conflicts := 0;
+    for I := 0 to Count - 1 do
+    begin
+      Entry := TFileEntry(Entries[I]);
+      SafeName := SanitizeLocalFileName(Entry.Name);
+      LocalTarget := IncludeTrailingPathDelimiter(FLocalPath) + SafeName;
+      if Entry.IsDirectory then
+      begin
+        if FileExists(LocalTarget) then
+        begin
+          ShowErrorDialog('Cannot download folder', 'A file already exists at:' + LineEnding + LocalTarget);
+          Exit;
+        end;
+      end
+      else if DirectoryExists(LocalTarget) then
+      begin
+        ShowErrorDialog('Cannot download file', 'A folder already exists at:' + LineEnding + LocalTarget);
+        Exit;
+      end;
+      if FileExists(LocalTarget) or DirectoryExists(LocalTarget) then
+        Inc(Conflicts);
+    end;
+    if Conflicts > 0 then
+    begin
+      if Conflicts = 1 then
+        MessageText := '1 item already exists in ' + FLocalPath
+      else
+        MessageText := IntToStr(Conflicts) + ' items already exist in ' + FLocalPath;
+      MessageText := MessageText + '. Downloading will overwrite those files and may merge folders. Continue?';
+      if not ConfirmDialog('Overwrite local items?', MessageText, 'Overwrite', True) then
+        Exit;
+    end;
+    for I := 0 to Count - 1 do
+    begin
+      Entry := TFileEntry(Entries[I]);
+      SafeName := SanitizeLocalFileName(Entry.Name);
+      LocalTarget := IncludeTrailingPathDelimiter(FLocalPath) + SafeName;
+      if Entry.IsDirectory then
+      begin
+        RemoteTarget := CombineRemoteDirectory(FRemotePath, Entry.Name);
+        FQueue.EnqueueFolder(False, FConnectedSite, LocalTarget, RemoteTarget, Entry.Name);
+      end
+      else
+      begin
+        RemoteTarget := CombineRemotePath(FRemotePath, Entry.Name);
+        FQueue.EnqueueFile(False, FConnectedSite, LocalTarget, RemoteTarget, Entry.Name, Entry.Size);
+      end;
+    end;
+    FNeedLocalRefresh := True;
+    FRemotePane.ClearActionSelection;
+    if Count = 1 then
+      SetStatus('Queued 1 download.', stBusy)
+    else
+      SetStatus('Queued ' + IntToStr(Count) + ' downloads.', stBusy);
+  finally
+    Entries.Free;
+  end;
+end;
+
+procedure TPowerFTPMainForm.UploadClicked(Sender: TObject);
+begin
+  StartUpload;
+end;
+
+procedure TPowerFTPMainForm.DownloadClicked(Sender: TObject);
+begin
+  StartDownload;
+end;
+
+procedure TPowerFTPMainForm.QueueClicked(Sender: TObject);
+begin
+  OpenQueue;
+end;
+
+procedure TPowerFTPMainForm.CancelClicked(Sender: TObject);
+begin
+  CancelCurrent;
+end;
+
+procedure TPowerFTPMainForm.UploadPaths(const Paths: array of string);
+var
+  Names, Sources: TStringList;
+  I, Conflicts: Integer;
+  Source, EntryName, MessageText, LocalFull, RemoteTarget: string;
+  IsDir: Boolean;
+begin
+  if not FConnected or (FConnectedSite = nil) then
+  begin
+    SetStatus('Connect to a site before uploading files.', stError);
+    Exit;
+  end;
+  Names := TStringList.Create;
+  Sources := TStringList.Create;
+  try
+    Names.CaseSensitive := False;
+    for I := Low(Paths) to High(Paths) do
+    begin
+      Source := Trim(Paths[I]);
+      if Source = '' then
+        Continue;
+      try
+        Source := ExcludeTrailingPathDelimiter(ExpandFileName(Source));
+      except
+        Continue;
+      end;
+      IsDir := DirectoryExists(Source);
+      if (not IsDir) and (not FileExists(Source)) then
+        Continue;
+      EntryName := ExtractFileName(Source);
+      if EntryName = '' then
+        Continue;
+      if Names.IndexOf(EntryName) >= 0 then
+        Continue;
+      Names.AddObject(EntryName, TObject(PtrInt(Ord(IsDir))));
+      Sources.AddObject(Source, TObject(PtrInt(Ord(IsDir))));
+    end;
+    if Sources.Count = 0 then
+      Exit;
+    Conflicts := 0;
+    for I := 0 to Sources.Count - 1 do
+      if FRemotePane.EntryByName(Names[I]) <> nil then
+        Inc(Conflicts);
+    if Conflicts > 0 then
+    begin
+      if Conflicts = 1 then
+        MessageText := '1 item already exists in ' + FRemotePath
+      else
+        MessageText := IntToStr(Conflicts) + ' items already exist in ' + FRemotePath;
+      MessageText := MessageText + '. Uploading will overwrite those files and may merge folders. Continue?';
+      if not ConfirmDialog('Overwrite remote items?', MessageText, 'Overwrite', True) then
+        Exit;
+    end;
+    for I := 0 to Sources.Count - 1 do
+    begin
+      EntryName := Names[I];
+      Source := Sources[I];
+      IsDir := PtrInt(Names.Objects[I]) <> 0;
+      if IsDir then
+      begin
+        RemoteTarget := CombineRemoteDirectory(FRemotePath, EntryName);
+        FQueue.EnqueueFolder(True, FConnectedSite, Source, RemoteTarget, EntryName);
+      end
+      else
+      begin
+        RemoteTarget := CombineRemotePath(FRemotePath, EntryName);
+        FQueue.EnqueueFile(True, FConnectedSite, Source, RemoteTarget, EntryName, 0);
+      end;
+    end;
+    FNeedRemoteRefresh := True;
+    SetStatus('Queued ' + IntToStr(Sources.Count) + ' upload(s).', stBusy);
+  finally
+    Sources.Free;
+    Names.Free;
+  end;
+end;
+
+procedure TPowerFTPMainForm.CopyPathsToLocal(const Paths: array of string);
+var
+  Names, Sources: TStringList;
+  Errors: TStringList;
+  I, Conflicts: Integer;
+  Source, EntryName, Target, MessageText: string;
+  IsDir, CopiedAny: Boolean;
+begin
+  if not DirectoryExists(FLocalPath) then
+  begin
+    SetStatus('The local folder is not available.', stError);
+    Exit;
+  end;
+  Names := TStringList.Create;
+  Sources := TStringList.Create;
+  Errors := TStringList.Create;
+  try
+    Names.CaseSensitive := False;
+    for I := Low(Paths) to High(Paths) do
+    begin
+      Source := Trim(Paths[I]);
+      if Source = '' then
+        Continue;
+      try
+        Source := ExcludeTrailingPathDelimiter(ExpandFileName(Source));
+      except
+        Continue;
+      end;
+      IsDir := DirectoryExists(Source);
+      if (not IsDir) and (not FileExists(Source)) then
+        Continue;
+      EntryName := ExtractFileName(Source);
+      if EntryName = '' then
+        Continue;
+      if Names.IndexOf(EntryName) >= 0 then
+        Continue;
+      Names.AddObject(EntryName, TObject(PtrInt(Ord(IsDir))));
+      Sources.AddObject(Source, TObject(PtrInt(Ord(IsDir))));
+    end;
+    if Sources.Count = 0 then
+      Exit;
+    Conflicts := 0;
+    for I := 0 to Sources.Count - 1 do
+    begin
+      Target := IncludeTrailingPathDelimiter(FLocalPath) + Names[I];
+      if (not LocalPathsEqual(Sources[I], Target)) and
+        (FileExists(Target) or DirectoryExists(Target)) then
+        Inc(Conflicts);
+    end;
+    if Conflicts > 0 then
+    begin
+      if Conflicts = 1 then
+        MessageText := '1 item already exists in ' + FLocalPath
+      else
+        MessageText := IntToStr(Conflicts) + ' items already exist in ' + FLocalPath;
+      MessageText := MessageText + '. Copying will overwrite those files and may merge folders. Continue?';
+      if not ConfirmDialog('Overwrite local items?', MessageText, 'Overwrite', True) then
+        Exit;
+    end;
+    CopiedAny := False;
+    for I := 0 to Sources.Count - 1 do
+    begin
+      Target := IncludeTrailingPathDelimiter(FLocalPath) + Names[I];
+      if LocalPathsEqual(Sources[I], Target) then
+        Continue;
+      if CopyLocalPath(Sources[I], Target, Errors) then
+        CopiedAny := True;
+    end;
+    if CopiedAny then
+      LoadLocal(FLocalPath, False, False, False);
+    if Errors.Count > 0 then
+    begin
+      ShowErrorDialog('Some items could not be copied', FailureText(Errors));
+      SetStatus('Some local items could not be copied.', stError);
+    end
+    else if CopiedAny then
+      SetStatus('Copied items into the local folder.', stSuccess);
+  finally
+    Errors.Free;
+    Sources.Free;
+    Names.Free;
+  end;
+end;
+
+function TPowerFTPMainForm.PaneAtClientPoint(const P: TPoint): TFilePane;
+begin
+  Result := nil;
+  if FRemotePane.Visible and FRemotePane.Enabled and PtInRect(FRemotePane.BoundsRect, P) then
+    Result := FRemotePane
+  else if FLocalPane.Visible and FLocalPane.Enabled and PtInRect(FLocalPane.BoundsRect, P) then
+    Result := FLocalPane;
+end;
+
+procedure TPowerFTPMainForm.DropFiles(Sender: TObject; const FileNames: array of string);
+var
+  P: TPoint;
+  TargetPane: TFilePane;
+begin
+  if Length(FileNames) = 0 then
+    Exit;
+  P := ScreenToClient(Mouse.CursorPos);
+  TargetPane := PaneAtClientPoint(P);
+  if TargetPane = nil then
+  begin
+    SetStatus('Drop files onto the local or remote pane.', stNormal);
+    Exit;
+  end;
+  if TargetPane = FRemotePane then
+  begin
+    if not FConnected then
+    begin
+      SetStatus('Connect to a site before dropping files onto the remote pane.', stError);
+      Exit;
+    end;
+    UploadPaths(FileNames);
+  end
+  else
+    CopyPathsToLocal(FileNames);
+end;
+
+procedure TPowerFTPMainForm.OpenQueue;
+var
+  QueueDialog: TQueueForm;
+begin
+  QueueDialog := TQueueForm.Create(Self, FQueue);
+  try
+    QueueDialog.ShowModal;
+  finally
+    QueueDialog.Free;
+  end;
+end;
+
+procedure TPowerFTPMainForm.CancelCurrent;
+begin
+  FQueue.CancelRunning;
+  UpdateQueueDisplay;
+end;
+
+procedure TPowerFTPMainForm.UpdateQueueDisplay;
+var
+  First: TTransferTask;
+  RunningCount, I: Integer;
+  IdleNow: Boolean;
+  Serial: QWord;
+  StatusText, Verb: string;
+begin
+  First := nil;
+  RunningCount := 0;
+  IdleNow := True;
+  Serial := 0;
+  StatusText := '';
+  FQueue.Lock;
+  try
+    Serial := FQueue.CompletedSerial;
+    for I := 0 to FQueue.Tasks.Count - 1 do
+    begin
+      case TTransferTask(FQueue.Tasks[I]).Status of
+        tsQueued:
+          IdleNow := False;
+        tsRunning:
+          begin
+            IdleNow := False;
+            Inc(RunningCount);
+            if First = nil then
+              First := TTransferTask(FQueue.Tasks[I]);
+          end;
+      end;
+    end;
+    if First <> nil then
+    begin
+      case First.Kind of
+        tkUploadFile: Verb := 'Uploading';
+        tkDownloadFile: Verb := 'Downloading';
+        tkUploadFolder: Verb := 'Uploading folder';
+        tkDownloadFolder: Verb := 'Downloading folder';
+      else
+        Verb := 'Transferring';
+      end;
+      if First.Kind in [tkUploadFile, tkDownloadFile] then
+      begin
+        if First.BytesTotal > 0 then
+          StatusText := IntToStr(First.ProgressPercent) + '% · ' + Verb + ' ' + First.DisplayName
+        else
+          StatusText := Verb + ' ' + First.DisplayName;
+      end
+      else
+      begin
+        StatusText := Verb + ' ' + First.DisplayName;
+        if First.FilesTotal > 0 then
+          StatusText := StatusText + ' (' + IntToStr(First.FilesDone) + '/' + IntToStr(First.FilesTotal) + ')';
+        if First.CurrentName <> '' then
+          StatusText := StatusText + ' - ' + First.CurrentName;
+      end;
+    end;
+  finally
+    FQueue.Unlock;
+  end;
+  if RunningCount > 0 then
+  begin
+    FStatusLabel.Caption := StatusText;
+    FStatusLabel.Font.Color := Palette.Text;
+    FProgress.Position := First.ProgressPercent;
+    FCancelBtn.Visible := True;
+    FCancelBtn.Enabled := True;
+  end
+  else
+  begin
+    FProgress.Position := 0;
+    FCancelBtn.Visible := False;
+    FCancelBtn.Enabled := False;
+    RefreshStatusLabel;
+  end;
+  if IdleNow and (Serial <> FLastQueueSerial) then
+  begin
+    FLastQueueSerial := Serial;
+    if FNeedRemoteRefresh or FNeedLocalRefresh then
+    begin
+      if FNeedRemoteRefresh and FConnected then
+        LoadRemote(FRemotePath, False, False);
+      if FNeedLocalRefresh then
+        LoadLocal(FLocalPath, False, False, False);
+      FNeedRemoteRefresh := False;
+      FNeedLocalRefresh := False;
+      if FBaseStatusTone = stBusy then
+        SetStatus('Transfers finished.', stSuccess);
+    end;
+  end;
+end;
+
+procedure TPowerFTPMainForm.QueueTimerTick(Sender: TObject);
+begin
+  if FClosing then
+    Exit;
+  UpdateQueueDisplay;
+  UpdateActionState;
+  UpdateServerState;
+end;
+
+procedure TPowerFTPMainForm.MainResize(Sender: TObject);
+begin
+  if FLogo <> nil then
+    LayoutAll;
+end;
+
+procedure TPowerFTPMainForm.MainShow(Sender: TObject);
+begin
+  if FSettings.Maximized then
+    WindowState := wsMaximized;
+  LayoutAll;
+  if FLocalPane <> nil then
+    FLocalPane.FocusList;
+end;
+
+procedure TPowerFTPMainForm.MainClose(Sender: TObject; var CloseAction: TCloseAction);
+begin
+  if (not FClosing) and (FQueue <> nil) and FQueue.Busy then
+  begin
+    if not ConfirmDialog('Close PowerFTP', 'Transfers are still running. Closing PowerFTP will cancel them. Continue?', 'Close', True) then
+    begin
+      CloseAction := caNone;
+      Exit;
+    end;
+  end;
+  FClosing := True;
+  SaveWindowSettings;
+  SaveSettingsSafe;
+  if FTimer <> nil then
+    FTimer.Enabled := False;
+end;
+
+procedure TPowerFTPMainForm.ServeClicked(Sender: TObject);
+begin
+  if FServerForm = nil then
+  begin
+    FServerForm := TServerForm.Create(Self, FStorage, FSettings, FLocalPath);
+    FServerForm.OnServerStopped := @ServerStopped;
+  end;
+  FServerForm.ShowForm;
+end;
+
+procedure TPowerFTPMainForm.ServerStopped(Sender: TObject);
+begin
+  if not FClosing then
+  begin
+    if FLocalPane <> nil then
+      LoadLocal(FLocalPath, False, False, False);
+    SetStatus('Server stopped.', stNormal);
+    UpdateServerState;
+  end;
+end;
+
+procedure TPowerFTPMainForm.OpenTree(Pane: TFilePane);
+var
+  Selected: string;
+begin
+  if Pane.LocalMode then
+  begin
+    if FolderTreeDialog(Self, True, nil, FLocalPath, Selected) then
+      LoadLocal(Selected, True, True, True);
+    Exit;
+  end;
+  if not FConnected or (FRemoteClient = nil) then
+  begin
+    SetStatus('Not connected.', stError);
+    Exit;
+  end;
+  if FolderTreeDialog(Self, False, FRemoteClient, FRemotePath, Selected) then
+    LoadRemote(Selected, True, True);
+end;
+
+end.

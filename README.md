@@ -1,0 +1,179 @@
+# PowerFTP (Lazarus / Free Pascal)
+
+A native Lazarus implementation of the PowerFTP 0.9.3 dual-pane FTP/FTPS client.
+It is an independent reimplementation: the original C#/.NET WinForms source was used for
+behavior and screenshots, but none of its source is part of this project.
+
+![PowerFTP dark theme](docs/screenshots/main-dark.png)
+
+| Light theme | Site manager |
+| --- | --- |
+| ![PowerFTP light theme](docs/screenshots/main-light.png) | ![Saved sites](docs/screenshots/sites.png) |
+
+Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
+
+## Features
+
+- **Dual panes** with local and remote file lists. Wide windows show the panes side by side;
+  narrow or portrait windows stack the remote pane above the local pane and turn the transfer
+  rail into a horizontal bar.
+- **Pane layouts** — Both, Local (local-only Explorer mode) and Remote, remembered between runs.
+  Double-clicking a local file in Local mode opens it with the system default application.
+- **FTP and explicit FTPS** through Synapse, with passive/active mode per site and optional
+  certificate verification bypass. MLSD is preferred; LIST -a/LIST fall back automatically.
+- **Saved sites** with name, host, protocol, port, username/password, remote/local start folders,
+  passive mode and certificate-trust preference. The site manager can create, edit, duplicate,
+  delete, import and export sites. The editor includes a live connection test.
+- **Encrypted site and Serve passwords** using the cross-platform substitute described under
+  [Data and security](#data-and-security).
+- **Transfer queue** with up to two concurrent transfers, recursive folder transfers, file
+  percentages, folder finished/total counts, overwrite confirmation, cancel current transfers,
+  retry failed transfers and clear finished rows.
+- **Built-in FTP/FTPS server** for receiving files. It uses passive mode, explicit TLS by default,
+  a per-start self-signed certificate, and opens a receiver QR dialog automatically. The QR payload
+  is a `powerftp://receiver?...` link with the current LAN address, port, protocol, username and
+  password.
+- **File management** — New folder, Rename and recursive Delete for both panes; local read-only
+  failures are reported without stopping the rest.
+- **Name filter** in each pane, with matched/total counts and actions restricted to visible rows.
+  Sorting, resizable columns, a pinned checkbox column, an extension column, remote permission and
+  owner columns, and horizontal/vertical scrolling are implemented in the custom file grid.
+- **Selection** by checkbox or highlighted row, with Select all, Unselect, Reverse selection and a
+  lazy local/remote folder Tree in the right-click/long-press menu (Ctrl+A, Ctrl+U, Ctrl+T).
+- **Drag and drop from the desktop** — drop files/folders on the remote pane to upload or on the
+  local pane to copy into the current folder, with overwrite confirmation.
+- **Blue, dark and light themes**, hidden-file display, app zoom (80/100/125/150%, applied after a
+  restart), and a 720×600 minimum window size.
+- **Export/import** of sites as portable JSON. Passwords are omitted by default and are written in
+  plain text only when the caller explicitly opts in.
+
+## Requirements
+
+- Lazarus 4.8 or newer with the GTK3 widgetset for a Linux build, and Free Pascal 3.2.2 or newer.
+- OpenSSL 3 runtime libraries (`libssl.so.3`, `libcrypto.so.3` on Linux; the OpenSSL 3 DLLs on
+  Windows) available to the process.
+- The LCL, FCL, and the FPQRCodeGen unit that ships with FPC's `fcl-image` package.
+
+The checked-in project was built and tested on Linux x86-64 with FPC 3.2.2 using a Lazarus
+installation that includes the GTK3 units. The build machine's system Lazarus 4.8 did not contain
+those units, so the final local build used a user-local Lazarus (4.99 snapshot) installation. A
+Windows batch build script is included, but no Windows compiler was available in the development
+environment, so the Windows target has not been compiled or tested here.
+
+## Build and run
+
+```bash
+# On this machine, the Lazarus installation with GTK3 units is at ~/Lazarus.
+# Set LAZARUS_DIR to your own Lazarus installation for other machines.
+LAZARUS_DIR="$HOME/Lazarus" ./build.sh
+
+./dist/PowerFTP
+```
+
+`build.sh` invokes `lazbuild` for the GTK3 widgetset and copies the icons to `dist/assets`.
+The produced binary is `dist/PowerFTP`; it can also be opened and built in the Lazarus IDE.
+All forms and dialogs are constructed in Pascal at run time, so there are no `.lfm` form files.
+
+To build natively on 64-bit Windows with a Lazarus installation at `C:\Lazarus`:
+
+```bat
+build-windows.bat
+```
+
+The script uses `lazbuild --ws=win32 --os=win64 --cpu=x86_64`. Building a Windows target from
+Linux requires an FPC/Lazarus cross-compiler. Copy `dist\assets` next to the executable.
+
+### Run from source / development build
+
+Open `PowerFTP.lpi` in Lazarus, select a build mode with your platform's widgetset, and run.
+The package list is LCL + FCL; Synapse is vendored in `vendor/synapse` and is added through the
+project search path. No extra Lazarus packages are required.
+
+## Quick start
+
+1. Start the app and choose **Sites → New site…** (or the **Sites** button) to create a profile.
+2. Use the site selector in the header, or the Sites manager's **Use site**, then press **Connect**.
+3. Check rows or highlight one, then use **Upload** / **Download** in the center rail. Double-click
+   a folder to open it; double-click a file to start its transfer.
+4. Use **Both**, **Local** or **Remote** in the header to change the pane layout.
+5. Right-click or long-press a file row for selection commands and the Tree.
+6. Press **Serve** in the transfer rail to run the receiver, then scan the shown QR code.
+7. **Settings** (gear) controls theme, hidden files and app zoom. **Export** in the header and in
+   the site manager creates a portable JSON file.
+
+## Data and security
+
+The default data directory is the per-user application config directory plus `PowerFTP`
+(`~/.config/PowerFTP` on typical Linux installations; the equivalent roaming config location on
+Windows). Set `POWERFTP_DATA_DIR` to override it. The directory contains `sites.json`,
+`settings.json` and `credentials.key`.
+
+Passwords and Serve passwords are encrypted before writing to disk. On Windows the original
+application uses DPAPI. This cross-platform implementation uses AES-256-CBC with HMAC-SHA1 and a
+48-byte key stored in `credentials.key`. This avoids writing plaintext but is not equivalent to
+OS-backed credential protection: anyone who can read the data directory can also read the key.
+Use OS file permissions and disk encryption for stronger protection. `Export` with
+**Include passwords** deliberately writes plaintext and is warned about in the export dialog.
+
+FTP connections without TLS send credentials and data unencrypted; use FTPS on untrusted networks.
+Certificate validation is on by default and can be bypassed per site. The built-in Serve
+certificate is self-signed and regenerated on each start, so FTPS clients must trust an invalid
+certificate (the QR link does this). The server is intended for a trusted LAN, uses passive mode
+only, and has no chroot sandbox beyond its path checks. The QR code and receiver link contain the
+receiver password; treat them as secrets.
+
+## Tests
+
+The repository includes headless tests that do not require a GUI:
+
+```bash
+./tests/run_tests.sh
+```
+
+They cover listing parsing (Unix, DOS, MLSD), permission parsing, receiver-link encoding, local
+credential encryption, site/settings storage with export/import, local file operations, an
+in-process FTP and FTPS server/client round trip, and transfer-queue upload/download trees. They
+need a working OpenSSL 3 runtime for the FTPS test. The test runner builds into a temporary
+directory and uses the local FPC installation.
+
+## Repository layout
+
+| Path | Purpose |
+| --- | --- |
+| `src/` | All application units (Lazarus forms and controls, storage, FTP client/server, queue) |
+| `PowerFTP.lpr`, `PowerFTP.lpi` | Entry point and Lazarus project |
+| `vendor/synapse/` | Synapse networking library (BSD-style license) |
+| `assets/` | Application icons (ICO and PNG sizes) |
+| `docs/screenshots/` | Screenshots used in this README |
+| `tests/` | Headless core, server/client and queue tests |
+| `dist/` | Built Linux x86-64 executable, icons, and bundled license notices |
+
+## Upstream and scope
+
+Behavior and appearance follow the latest GitHub release of
+[powerplayx/PowerFTP-win](https://github.com/powerplayx/PowerFTP-win), **v0.9.3**. That repository
+does not include a license file. This implementation does not copy its C# source; it is a
+Lazarus/Free Pascal implementation of the same feature set. The upstream checkout used during
+development is not included in this repository.
+
+Known differences from the Windows release:
+
+- The Windows MSI installer, Start Menu setup and Windows shell (Explorer) context-menu integration
+  are not included.
+- On a very short window, pane lists are compressed rather than placed in an outer vertical
+  scroll area; the minimum window size is 720×600.
+- External drag-and-drop does not draw a live target highlight; the drop itself is supported.
+- The Serve TLS certificate is generated anew each time the server starts rather than persisted.
+- Passwords use the cross-platform AES/HMAC store described above instead of Windows DPAPI.
+- The Windows target is provided as a build script only; it was not validated in this environment.
+
+## License and third-party notices
+
+This project's original source is released under the MIT License; see [LICENSE](LICENSE) and
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Synapse is vendored under its BSD-style license
+(see `vendor/synapse/README.md`). QR generation uses FPC's FPQRCodeGen (Nayuki QR Code generator,
+MIT, as distributed with FPC/fcl-image). The vendored `ssl_openssl3_lib.pas` has one type-width
+correction so X509 time adjustment works on 64-bit Linux.
+
+PowerFTP is an independent implementation and is not affiliated with or endorsed by the original
+PowerFTP-win author.

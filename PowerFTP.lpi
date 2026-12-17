@@ -1,0 +1,186 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CONFIG>
+  <ProjectOptions>
+    <Version Value="12"/>
+    <General>
+      <Flags>
+        <CompatibilityMode Value="True"/>
+      </Flags>
+      <SessionStorage Value="InProjectDir"/>
+      <Title Value="PowerFTP"/>
+      <Scaled Value="True"/>
+      <ResourceType Value="res"/>
+      <UseXPManifest Value="True"/>
+      <XPManifest>
+        <DpiAware Value="True"/>
+      </XPManifest>
+    </General>
+    <MacroValues Count="1">
+      <Macro1 Name="LCLWidgetType" Value="gtk3"/>
+    </MacroValues>
+    <BuildModes Count="1">
+      <Item1 Name="Default" Default="True"/>
+    </BuildModes>
+    <PublishOptions>
+      <Version Value="2"/>
+    </PublishOptions>
+    <RunParams>
+      <FormatVersion Value="2"/>
+    </RunParams>
+    <RequiredPackages Count="2">
+      <Item1>
+        <PackageName Value="LCL"/>
+      </Item1>
+      <Item2>
+        <PackageName Value="FCL"/>
+      </Item2>
+    </RequiredPackages>
+    <Units Count="24">
+      <Unit0>
+        <Filename Value="PowerFTP.lpr"/>
+        <IsPartOfProject Value="True"/>
+      </Unit0>
+      <Unit1>
+        <Filename Value="src/PowerFTP.Types.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.Types"/>
+      </Unit1>
+      <Unit2>
+        <Filename Value="src/PowerFTP.Listing.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.Listing"/>
+      </Unit2>
+      <Unit3>
+        <Filename Value="src/PowerFTP.Crypto.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.Crypto"/>
+      </Unit3>
+      <Unit4>
+        <Filename Value="src/PowerFTP.Storage.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.Storage"/>
+      </Unit4>
+      <Unit5>
+        <Filename Value="src/PowerFTP.FTPClient.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.FTPClient"/>
+      </Unit5>
+      <Unit6>
+        <Filename Value="src/PowerFTP.FileOps.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.FileOps"/>
+      </Unit6>
+      <Unit7>
+        <Filename Value="src/PowerFTP.Server.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.Server"/>
+      </Unit7>
+      <Unit8>
+        <Filename Value="src/PowerFTP.TransferQueue.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.TransferQueue"/>
+      </Unit8>
+      <Unit9>
+        <Filename Value="src/PowerFTP.Theme.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.Theme"/>
+      </Unit9>
+      <Unit10>
+        <Filename Value="src/PowerFTP.Controls.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.Controls"/>
+      </Unit10>
+      <Unit11>
+        <Filename Value="src/PowerFTP.FileListView.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.FileListView"/>
+      </Unit11>
+      <Unit12>
+        <Filename Value="src/PowerFTP.MenuPopup.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.MenuPopup"/>
+      </Unit12>
+      <Unit13>
+        <Filename Value="src/PowerFTP.FilePane.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.FilePane"/>
+      </Unit13>
+      <Unit14>
+        <Filename Value="src/PowerFTP.RowList.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.RowList"/>
+      </Unit14>
+      <Unit15>
+        <Filename Value="src/PowerFTP.Dialogs.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.Dialogs"/>
+      </Unit15>
+      <Unit16>
+        <Filename Value="src/PowerFTP.SettingsForm.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.SettingsForm"/>
+      </Unit16>
+      <Unit17>
+        <Filename Value="src/PowerFTP.SiteEditorForm.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.SiteEditorForm"/>
+      </Unit17>
+      <Unit18>
+        <Filename Value="src/PowerFTP.SitesForm.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.SitesForm"/>
+      </Unit18>
+      <Unit19>
+        <Filename Value="src/PowerFTP.QueueForm.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.QueueForm"/>
+      </Unit19>
+      <Unit20>
+        <Filename Value="src/PowerFTP.ServeForm.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.ServeForm"/>
+      </Unit20>
+      <Unit21>
+        <Filename Value="src/PowerFTP.QrForm.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.QrForm"/>
+      </Unit21>
+      <Unit22>
+        <Filename Value="src/PowerFTP.TreeForm.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.TreeForm"/>
+      </Unit22>
+      <Unit23>
+        <Filename Value="src/PowerFTP.MainForm.pas"/>
+        <IsPartOfProject Value="True"/>
+        <ComponentName Value="PowerFTPMainForm"/>
+        <UnitName Value="PowerFTP.MainForm"/>
+      </Unit23>
+    </Units>
+  </ProjectOptions>
+  <CompilerOptions>
+    <Version Value="11"/>
+    <Target>
+      <Filename Value="dist/PowerFTP"/>
+    </Target>
+    <SearchPaths>
+      <IncludeFiles Value="$(ProjOutDir);vendor/synapse"/>
+      <OtherUnitFiles Value="src;vendor/synapse"/>
+      <UnitOutputDirectory Value="lib/$(TargetCPU)-$(TargetOS)"/>
+    </SearchPaths>
+    <Linking>
+      <Options>
+        <Win32>
+          <GraphicApplication Value="True"/>
+        </Win32>
+      </Options>
+    </Linking>
+  </CompilerOptions>
+  <Debugging>
+    <Exceptions Count="3">
+      <Item1><Name Value="EAbort"/></Item1>
+      <Item2><Name Value="ECodetoolError"/></Item2>
+      <Item3><Name Value="EFOpenError"/></Item3>
+    </Exceptions>
+  </Debugging>
+</CONFIG>

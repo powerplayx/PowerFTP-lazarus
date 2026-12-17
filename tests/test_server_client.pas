@@ -1,0 +1,155 @@
+program test_server_client;
+{$mode objfpc}{$H+}
+
+uses
+  cthreads, Classes, SysUtils,
+  PowerFTP.Types, PowerFTP.Server, PowerFTP.FTPClient, PowerFTP.FileOps;
+
+var
+  Failures: Integer = 0;
+  WorkDir: string;
+
+procedure Check(ACondition: Boolean; const ALabel: string);
+begin
+  if not ACondition then
+  begin
+    Inc(Failures);
+    Writeln('FAIL: ', ALabel);
+  end;
+end;
+
+procedure ClearEntries(AList: TList);
+var
+  I: Integer;
+begin
+  for I := 0 to AList.Count - 1 do
+    TObject(AList[I]).Free;
+  AList.Clear;
+end;
+
+procedure WriteFile(const Path, Value: string);
+var
+  F: TFileStream;
+begin
+  ForceDirectories(ExtractFileDir(Path));
+  F := TFileStream.Create(Path, fmCreate);
+  try
+    if Value <> '' then
+      F.WriteBuffer(Value[1], Length(Value));
+  finally
+    F.Free;
+  end;
+end;
+
+function ReadFile(const Path: string): string;
+var
+  F: TFileStream;
+begin
+  Result := '';
+  F := TFileStream.Create(Path, fmOpenRead or fmShareDenyWrite);
+  try
+    SetLength(Result, F.Size);
+    if Length(Result) > 0 then
+      F.ReadBuffer(Result[1], Length(Result));
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TestOne(UseTls: Boolean);
+const
+  Port = 22099;
+var
+  Server: TFTPServer;
+  Client: TFTPClient;
+  Site: TSiteProfile;
+  Err, Step: string;
+  Entries: TList;
+  LocalFile, Root, TlsTag: string;
+begin
+  if UseTls then
+    TlsTag := 'FTPS'
+  else
+    TlsTag := 'FTP';
+  Root := WorkDir + '/server-' + TlsTag;
+  ForceDirectories(Root);
+  LocalFile := WorkDir + '/upload-' + TlsTag + '.bin';
+  WriteFile(LocalFile, 'server-client-test-' + TlsTag);
+  Server := TFTPServer.Create;
+  try
+    Step := 'start ' + TlsTag;
+    Check(Server.Start(Root, 'receiver', 'secret', Port, UseTls, Err), Step + ': ' + Err);
+    if not Server.Running then
+      Exit;
+    Site := TSiteProfile.Create;
+    Site.Name := 'Test ' + TlsTag;
+    Site.Host := '127.0.0.1';
+    Site.Port := Port;
+    Site.Username := 'receiver';
+    Site.Password := 'secret';
+    if UseTls then
+      Site.Protocol := ProtocolFTPS
+    else
+      Site.Protocol := ProtocolFTP;
+    Site.TrustInvalidCertificate := True;
+    Client := TFTPClient.Create(Site);
+    try
+      Check(Client.Connect, TlsTag + ' connect: ' + Client.LastError);
+      if Client.Connected then
+      begin
+        Entries := TList.Create;
+        try
+          Check(Client.ListDirectory('/', Entries, Err), TlsTag + ' list root: ' + Err);
+          Check(Client.MakeDirectory('/incoming', Err), TlsTag + ' make directory: ' + Err);
+          Check(Client.UploadFile(LocalFile, '/incoming/upload.bin', nil, nil, Err),
+            TlsTag + ' upload: ' + Err);
+          ClearEntries(Entries);
+          Check(Client.ListDirectory('/incoming', Entries, Err), TlsTag + ' list incoming: ' + Err);
+          Check(Entries.Count = 1, TlsTag + ' uploaded file is listed');
+          Check(Client.DownloadFile('/incoming/upload.bin', WorkDir + '/download-' + TlsTag + '.bin',
+            nil, nil, Err), TlsTag + ' download: ' + Err);
+          Check(ReadFile(WorkDir + '/download-' + TlsTag + '.bin') = 'server-client-test-' + TlsTag,
+            TlsTag + ' download content');
+          Check(Client.RenameItem('/incoming/upload.bin', '/incoming/renamed.bin', Err),
+            TlsTag + ' rename: ' + Err);
+          Check(Client.RemoveFile('/incoming/renamed.bin', Err), TlsTag + ' remove file: ' + Err);
+          Check(Client.RemoveDirectory('/incoming', Err), TlsTag + ' remove directory: ' + Err);
+          ClearEntries(Entries);
+          Check(Client.ListDirectory('/', Entries, Err), TlsTag + ' final list: ' + Err);
+          Check(Entries.Count = 0, TlsTag + ' directory is empty after cleanup');
+        finally
+          ClearEntries(Entries);
+          Entries.Free;
+        end;
+        Client.Disconnect;
+      end;
+    finally
+      Client.Free;
+      Site.Free;
+    end;
+    Server.Stop;
+    Check(not Server.Running, TlsTag + ' server stopped');
+  finally
+    Server.Free;
+  end;
+end;
+
+begin
+  WorkDir := '/tmp/powerftp-server-tests-' + IntToStr(GetProcessID);
+  if DirectoryExists(WorkDir) then
+    DeleteLocalPath(WorkDir, nil);
+  ForceDirectories(WorkDir);
+  try
+    TestOne(False);
+    TestOne(True);
+    if Failures = 0 then
+      Writeln('server/client tests passed')
+    else
+    begin
+      Writeln(Failures, ' server/client test(s) failed');
+      Halt(1);
+    end;
+  finally
+    DeleteLocalPath(WorkDir, nil);
+  end;
+end.
