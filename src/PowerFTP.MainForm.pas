@@ -31,6 +31,7 @@ type
     FHeaderHeight, FFooterHeight: Integer;
     FCompactHeader, FBodyWide: Boolean;
     FClosing: Boolean;
+    FOperationBusy: Boolean;
     FServerForm: TServerForm;
     FTimer: TTimer;
     FSiteMenu, FPanesMenu: TMenuPopup;
@@ -62,6 +63,8 @@ type
     procedure SetPaneMode(const AMode: string; Persist: Boolean);
     procedure SetStatus(const AText: string; ATone: TStatusTone);
     procedure RefreshStatusLabel;
+    procedure BeginOperation(const AMessage: string);
+    procedure EndOperation;
     procedure UpdateQueueDisplay;
     function StatusToneColor(ATone: TStatusTone): TColor;
     function CurrentSite: TSiteProfile;
@@ -159,6 +162,7 @@ var
 begin
   inherited CreateNew(AOwner);
   FClosing := False;
+  FOperationBusy := False;
   FStorage := TStorage.Create;
   LastErr := FStorage.LastError;
   HadSettings := FileExists(FStorage.SettingsFilePath);
@@ -831,6 +835,35 @@ begin
   FBaseStatusTone := ATone;
   if FStatusLabel <> nil then
     RefreshStatusLabel;
+end;
+
+procedure TPowerFTPMainForm.BeginOperation(const AMessage: string);
+begin
+  if FOperationBusy then
+    Exit;
+  FOperationBusy := True;
+  FBaseStatusText := AMessage;
+  FBaseStatusTone := stBusy;
+  if FStatusLabel <> nil then
+  begin
+    FStatusLabel.Caption := AMessage;
+    FStatusLabel.Font.Color := StatusToneColor(stBusy);
+    FStatusLabel.Repaint;
+  end;
+  Enabled := False;
+  Screen.Cursor := crHourGlass;
+  Application.ProcessMessages;
+end;
+
+procedure TPowerFTPMainForm.EndOperation;
+begin
+  if not FOperationBusy then
+    Exit;
+  FOperationBusy := False;
+  Enabled := True;
+  Screen.Cursor := crDefault;
+  if FStatusLabel <> nil then
+    FStatusLabel.Repaint;
 end;
 
 procedure TPowerFTPMainForm.UpdateHeader;
@@ -1812,13 +1845,19 @@ begin
       Entry := TFileEntry(Entries[I]);
       Paths.Add(IncludeTrailingPathDelimiter(FLocalPath) + Entry.Name);
     end;
-    Screen.Cursor := crHourGlass;
+    if Entries.Count = 1 then
+      MessageText := 'Deleting 1 local item... Please wait.'
+    else
+      MessageText := 'Deleting ' + IntToStr(Entries.Count) + ' local items... Please wait.';
+    BeginOperation(MessageText);
     try
       DeleteLocalPaths(Paths, Errors);
     finally
-      Screen.Cursor := crDefault;
+      EndOperation;
     end;
     LoadLocal(FLocalPath, False, False, False);
+    if FLocalPane.Visible then
+      FLocalPane.FocusList;
     if Errors.Count > 0 then
     begin
       ShowErrorDialog('Could not delete every local item', FailureText(Errors));
@@ -1862,7 +1901,11 @@ begin
     MessageText := MessageText + LineEnding + LineEnding + 'Folders and their contents will be deleted from the server. This cannot be undone.';
     if not ConfirmDialog('Delete remote items', MessageText, 'Delete', True) then
       Exit;
-    Screen.Cursor := crHourGlass;
+    if Entries.Count = 1 then
+      MessageText := 'Deleting 1 remote item... Please wait.'
+    else
+      MessageText := 'Deleting ' + IntToStr(Entries.Count) + ' remote items... Please wait.';
+    BeginOperation(MessageText);
     try
       for I := 0 to Entries.Count - 1 do
       begin
@@ -1881,9 +1924,11 @@ begin
         end;
       end;
     finally
-      Screen.Cursor := crDefault;
+      EndOperation;
     end;
     LoadRemote(FRemotePath, False, False);
+    if FRemotePane.Visible then
+      FRemotePane.FocusList;
     if Errors.Count > 0 then
     begin
       ShowErrorDialog('Could not delete every remote item', FailureText(Errors));
@@ -2404,7 +2449,7 @@ end;
 
 procedure TPowerFTPMainForm.QueueTimerTick(Sender: TObject);
 begin
-  if FClosing then
+  if FClosing or FOperationBusy then
     Exit;
   UpdateQueueDisplay;
   UpdateActionState;

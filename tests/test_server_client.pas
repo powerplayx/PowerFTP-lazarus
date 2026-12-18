@@ -114,6 +114,15 @@ begin
             TlsTag + ' rename: ' + Err);
           Check(Client.RemoveFile('/incoming/renamed.bin', Err), TlsTag + ' remove file: ' + Err);
           Check(Client.RemoveDirectory('/incoming', Err), TlsTag + ' remove directory: ' + Err);
+          Check(Client.MakeDirectory('/tree', Err), TlsTag + ' make nested tree: ' + Err);
+          Check(Client.MakeDirectory('/tree/sub', Err), TlsTag + ' make nested subfolder: ' + Err);
+          Check(Client.MakeDirectory('/tree/sub/empty', Err), TlsTag + ' make empty nested folder: ' + Err);
+          Check(Client.UploadFile(LocalFile, '/tree/root.txt', nil, nil, Err),
+            TlsTag + ' upload tree root file: ' + Err);
+          Check(Client.UploadFile(LocalFile, '/tree/sub/child.txt', nil, nil, Err),
+            TlsTag + ' upload tree child file: ' + Err);
+          Check(Client.DeleteTree('/tree', Err), TlsTag + ' delete nested tree: ' + Err);
+          Check(not DirectoryExists(Root + '/tree'), TlsTag + ' nested tree removed');
           ClearEntries(Entries);
           Check(Client.ListDirectory('/', Entries, Err), TlsTag + ' final list: ' + Err);
           Check(Entries.Count = 0, TlsTag + ' directory is empty after cleanup');

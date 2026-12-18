@@ -807,8 +807,13 @@ begin
       if (E.Name = '.') or (E.Name = '..') then
         Continue;
       Child := CombineRemotePath(Path, E.Name);
+      Err := '';
       if E.IsDirectory then
-        Ok := ClearDirectoryTree(Child, Errors)
+      begin
+        Ok := ClearDirectoryTree(Child, Errors);
+        if Ok then
+          Ok := RemoveDirectory(Child, Err);
+      end
       else
         Ok := RemoveFile(Child, Err);
       if not Ok then
