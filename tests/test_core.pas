@@ -125,6 +125,15 @@ begin
   CheckEqualText('-rw-r--r--', ParseUnixPermission('0644', False), 'permission 0644');
 end;
 
+procedure TestRemoteParentPaths;
+begin
+  CheckEqualText('/', ParentRemoteDirectory('/'), 'remote parent of root');
+  CheckEqualText('/', ParentRemoteDirectory('/Documents/'), 'remote parent of top-level folder');
+  CheckEqualText('/Documents/', ParentRemoteDirectory('/Documents/Sub/'), 'remote parent of nested folder');
+  CheckEqualText('/Documents/', ParentRemoteDirectory('/Documents/Sub'), 'remote parent without trailing slash');
+  CheckEqualText('/', ParentRemoteDirectory('/Documents'), 'remote parent of folder without trailing slash');
+end;
+
 procedure TestReceiverLink;
 var
   Invite: TReceiverInvite;
@@ -324,6 +333,7 @@ begin
     DeleteLocalPath(WorkDir, nil);
   ForceDirectories(WorkDir);
   try
+    TestRemoteParentPaths;
     TestListing;
     TestReceiverLink;
     TestCrypto;

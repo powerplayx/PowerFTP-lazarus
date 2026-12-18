@@ -575,7 +575,10 @@ begin
   S := RemoteNormalizeDirectory(Directory);
   if S = '/' then
     Exit('/');
-  S := TrimRight(S);
+  // RemoteNormalizeDirectory always appends a slash. Remove it so the
+  // delimiter search finds the parent separator rather than the current one.
+  while (Length(S) > 1) and (S[Length(S)] = '/') do
+    Delete(S, Length(S), 1);
   Slash := LastDelimiter('/', S);
   if Slash <= 0 then
     Result := '/'
