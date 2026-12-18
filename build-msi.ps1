@@ -8,7 +8,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$version = '0.9.3.9'
+$version = '0.9.3.10'
 $msi = Join-Path $root "dist\PowerFTP-$version-win64.msi"
 $wxs = Join-Path $root 'installer\PowerFTP.wxs'
 $buildDir = Join-Path $root 'build\installer'

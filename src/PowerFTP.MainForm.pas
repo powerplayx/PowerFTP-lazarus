@@ -32,6 +32,7 @@ type
     FCompactHeader, FBodyWide: Boolean;
     FClosing: Boolean;
     FOperationBusy: Boolean;
+    FDeleteThread: TThread;
     FServerForm: TServerForm;
     FTimer: TTimer;
     FSiteMenu, FPanesMenu: TMenuPopup;
@@ -65,6 +66,8 @@ type
     procedure RefreshStatusLabel;
     procedure BeginOperation(const AMessage: string);
     procedure EndOperation;
+    procedure StartDeleteWorker(AWorker: TThread; const AMessage: string);
+    procedure CheckDeleteFinished;
     procedure UpdateQueueDisplay;
     function StatusToneColor(ATone: TStatusTone): TColor;
     function CurrentSite: TSiteProfile;
@@ -153,6 +156,137 @@ const
   CmdPaneLocal = 921;
   CmdPaneRemote = 922;
 
+type
+  TRemoteDeleteTarget = class
+  public
+    Path: string;
+    IsDirectory: Boolean;
+  end;
+
+  TDeleteWorker = class(TThread)
+  private
+    FIsLocal: Boolean;
+    FLocalPaths: TStringList;
+    FSite: TSiteProfile;
+    FRemoteTargets: TList;
+    FErrors: TStringList;
+  protected
+    procedure Execute; override;
+  public
+    constructor CreateLocal(APaths: TStrings);
+    constructor CreateRemote(const ASite: TSiteProfile; ATargets: TList);
+    destructor Destroy; override;
+    function TakeErrors: TStringList;
+    property IsLocal: Boolean read FIsLocal;
+  end;
+
+constructor TDeleteWorker.CreateLocal(APaths: TStrings);
+begin
+  inherited Create(True);
+  FreeOnTerminate := False;
+  FIsLocal := True;
+  FLocalPaths := TStringList.Create;
+  if APaths <> nil then
+    FLocalPaths.Assign(APaths);
+  FSite := nil;
+  FRemoteTargets := nil;
+  FErrors := TStringList.Create;
+end;
+
+constructor TDeleteWorker.CreateRemote(const ASite: TSiteProfile; ATargets: TList);
+begin
+  inherited Create(True);
+  FreeOnTerminate := False;
+  FIsLocal := False;
+  FLocalPaths := nil;
+  FSite := ASite.Clone;
+  FRemoteTargets := ATargets;
+  FErrors := TStringList.Create;
+end;
+
+destructor TDeleteWorker.Destroy;
+var
+  I: Integer;
+begin
+  FLocalPaths.Free;
+  FSite.Free;
+  if FRemoteTargets <> nil then
+  begin
+    for I := 0 to FRemoteTargets.Count - 1 do
+      TObject(FRemoteTargets[I]).Free;
+    FRemoteTargets.Free;
+  end;
+  FErrors.Free;
+  inherited Destroy;
+end;
+
+function TDeleteWorker.TakeErrors: TStringList;
+begin
+  Result := FErrors;
+  FErrors := nil;
+end;
+
+procedure TDeleteWorker.Execute;
+var
+  Client: TFTPClient;
+  I: Integer;
+  Target: TRemoteDeleteTarget;
+  Err: string;
+  Ok: Boolean;
+begin
+  if FIsLocal then
+  begin
+    try
+      if FLocalPaths <> nil then
+        DeleteLocalPaths(FLocalPaths, FErrors);
+    except
+      on E: Exception do
+        FErrors.Add(E.Message);
+    end;
+    Exit;
+  end;
+  Client := nil;
+  try
+    try
+      Client := TFTPClient.Create(FSite);
+      if not Client.Connect then
+      begin
+        for I := 0 to FRemoteTargets.Count - 1 do
+          FErrors.Add(TRemoteDeleteTarget(FRemoteTargets[I]).Path + '  -  ' +
+            Trim(Client.LastError));
+      end
+      else
+      begin
+        for I := 0 to FRemoteTargets.Count - 1 do
+        begin
+          Target := TRemoteDeleteTarget(FRemoteTargets[I]);
+          try
+            Err := '';
+            if Target.IsDirectory then
+              Ok := Client.DeleteTree(Target.Path, Err)
+            else
+              Ok := Client.RemoveFile(Target.Path, Err);
+            if not Ok then
+              FErrors.Add(Target.Path + '  -  ' + Trim(Err));
+          except
+            on E: Exception do
+              FErrors.Add(Target.Path + '  -  ' + E.Message);
+          end;
+        end;
+      end;
+    except
+      on E: Exception do
+        FErrors.Add(E.Message);
+    end;
+  finally
+    if Client <> nil then
+    begin
+      Client.Disconnect;
+      Client.Free;
+    end;
+  end;
+end;
+
 constructor TPowerFTPMainForm.Create(AOwner: TComponent);
 var
   P: TThemePalette;
@@ -163,6 +297,7 @@ begin
   inherited CreateNew(AOwner);
   FClosing := False;
   FOperationBusy := False;
+  FDeleteThread := nil;
   FStorage := TStorage.Create;
   LastErr := FStorage.LastError;
   HadSettings := FileExists(FStorage.SettingsFilePath);
@@ -267,6 +402,12 @@ begin
   FClosing := True;
   if FTimer <> nil then
     FTimer.Enabled := False;
+  if FDeleteThread <> nil then
+  begin
+    FDeleteThread.WaitFor;
+    FDeleteThread.Free;
+    FDeleteThread := nil;
+  end;
   if FServerForm <> nil then
     FreeAndNil(FServerForm);
   DisconnectCurrent;
@@ -864,6 +1005,72 @@ begin
   Screen.Cursor := crDefault;
   if FStatusLabel <> nil then
     FStatusLabel.Repaint;
+end;
+
+procedure TPowerFTPMainForm.StartDeleteWorker(AWorker: TThread; const AMessage: string);
+begin
+  if AWorker = nil then
+    Exit;
+  BeginOperation(AMessage);
+  FDeleteThread := AWorker;
+  try
+    AWorker.Start;
+  except
+    FDeleteThread := nil;
+    AWorker.Free;
+    EndOperation;
+    raise;
+  end;
+end;
+
+procedure TPowerFTPMainForm.CheckDeleteFinished;
+var
+  Worker: TDeleteWorker;
+  Errors: TStringList;
+  WasLocal: Boolean;
+  ErrorTitle, ErrorStatus, SuccessStatus: string;
+begin
+  if FDeleteThread = nil then
+    Exit;
+  Worker := TDeleteWorker(FDeleteThread);
+  if not Worker.Finished then
+    Exit;
+  FDeleteThread := nil;
+  Worker.WaitFor;
+  WasLocal := Worker.IsLocal;
+  Errors := Worker.TakeErrors;
+  Worker.Free;
+  EndOperation;
+  try
+    if WasLocal then
+    begin
+      LoadLocal(FLocalPath, False, False, False);
+      if FLocalPane.Visible then
+        FLocalPane.FocusList;
+      ErrorTitle := 'Could not delete every local item';
+      ErrorStatus := 'Some local items could not be deleted.';
+      SuccessStatus := 'Deleted local items.';
+    end
+    else
+    begin
+      if FConnected and (FRemoteClient <> nil) then
+        LoadRemote(FRemotePath, False, False);
+      if FRemotePane.Visible then
+        FRemotePane.FocusList;
+      ErrorTitle := 'Could not delete every remote item';
+      ErrorStatus := 'Some remote items could not be deleted.';
+      SuccessStatus := 'Deleted remote items.';
+    end;
+    if Errors.Count > 0 then
+    begin
+      ShowErrorDialog(ErrorTitle, FailureText(Errors));
+      SetStatus(ErrorStatus, stError);
+    end
+    else
+      SetStatus(SuccessStatus, stSuccess);
+  finally
+    Errors.Free;
+  end;
 end;
 
 procedure TPowerFTPMainForm.UpdateHeader;
@@ -1818,14 +2025,14 @@ end;
 procedure TPowerFTPMainForm.LocalDelete;
 var
   Entries: TList;
-  Paths, Errors: TStringList;
+  Paths: TStringList;
   I: Integer;
   Entry: TFileEntry;
   MessageText: string;
+  Worker: TDeleteWorker;
 begin
   Entries := TList.Create;
   Paths := TStringList.Create;
-  Errors := TStringList.Create;
   try
     FLocalPane.GetActionEntries(Entries);
     if Entries.Count = 0 then
@@ -1849,24 +2056,9 @@ begin
       MessageText := 'Deleting 1 local item... Please wait.'
     else
       MessageText := 'Deleting ' + IntToStr(Entries.Count) + ' local items... Please wait.';
-    BeginOperation(MessageText);
-    try
-      DeleteLocalPaths(Paths, Errors);
-    finally
-      EndOperation;
-    end;
-    LoadLocal(FLocalPath, False, False, False);
-    if FLocalPane.Visible then
-      FLocalPane.FocusList;
-    if Errors.Count > 0 then
-    begin
-      ShowErrorDialog('Could not delete every local item', FailureText(Errors));
-      SetStatus('Some local items could not be deleted.', stError);
-    end
-    else
-      SetStatus('Deleted local items.', stSuccess);
+    Worker := TDeleteWorker.CreateLocal(Paths);
+    StartDeleteWorker(Worker, MessageText);
   finally
-    Errors.Free;
     Paths.Free;
     Entries.Free;
   end;
@@ -1874,19 +2066,20 @@ end;
 
 procedure TPowerFTPMainForm.RemoteDelete;
 var
-  Entries: TList;
-  Errors: TStringList;
+  Entries, Targets: TList;
   I: Integer;
   Entry: TFileEntry;
-  Err, MessageText, Target: string;
+  Target: TRemoteDeleteTarget;
+  MessageText: string;
+  Worker: TDeleteWorker;
 begin
-  if not FConnected or (FRemoteClient = nil) then
+  if not FConnected or (FRemoteClient = nil) or (FConnectedSite = nil) then
   begin
     SetStatus('Not connected.', stError);
     Exit;
   end;
   Entries := TList.Create;
-  Errors := TStringList.Create;
+  Targets := TList.Create;
   try
     FRemotePane.GetActionEntries(Entries);
     if Entries.Count = 0 then
@@ -1901,43 +2094,31 @@ begin
     MessageText := MessageText + LineEnding + LineEnding + 'Folders and their contents will be deleted from the server. This cannot be undone.';
     if not ConfirmDialog('Delete remote items', MessageText, 'Delete', True) then
       Exit;
+    for I := 0 to Entries.Count - 1 do
+    begin
+      Entry := TFileEntry(Entries[I]);
+      Target := TRemoteDeleteTarget.Create;
+      Target.IsDirectory := Entry.IsDirectory;
+      if Entry.IsDirectory then
+        Target.Path := CombineRemoteDirectory(FRemotePath, Entry.Name)
+      else
+        Target.Path := CombineRemotePath(FRemotePath, Entry.Name);
+      Targets.Add(Target);
+    end;
     if Entries.Count = 1 then
       MessageText := 'Deleting 1 remote item... Please wait.'
     else
       MessageText := 'Deleting ' + IntToStr(Entries.Count) + ' remote items... Please wait.';
-    BeginOperation(MessageText);
-    try
-      for I := 0 to Entries.Count - 1 do
-      begin
-        Entry := TFileEntry(Entries[I]);
-        if Entry.IsDirectory then
-        begin
-          Target := CombineRemoteDirectory(FRemotePath, Entry.Name);
-          if not FRemoteClient.DeleteTree(Target, Err) then
-            Errors.Add(Target + '  -  ' + Trim(Err));
-        end
-        else
-        begin
-          Target := CombineRemotePath(FRemotePath, Entry.Name);
-          if not FRemoteClient.RemoveFile(Target, Err) then
-            Errors.Add(Target + '  -  ' + Err);
-        end;
-      end;
-    finally
-      EndOperation;
-    end;
-    LoadRemote(FRemotePath, False, False);
-    if FRemotePane.Visible then
-      FRemotePane.FocusList;
-    if Errors.Count > 0 then
-    begin
-      ShowErrorDialog('Could not delete every remote item', FailureText(Errors));
-      SetStatus('Some remote items could not be deleted.', stError);
-    end
-    else
-      SetStatus('Deleted remote items.', stSuccess);
+    Worker := TDeleteWorker.CreateRemote(FConnectedSite, Targets);
+    Targets := nil;
+    StartDeleteWorker(Worker, MessageText);
   finally
-    Errors.Free;
+    if Targets <> nil then
+    begin
+      for I := 0 to Targets.Count - 1 do
+        TObject(Targets[I]).Free;
+      Targets.Free;
+    end;
     Entries.Free;
   end;
 end;
@@ -2449,8 +2630,13 @@ end;
 
 procedure TPowerFTPMainForm.QueueTimerTick(Sender: TObject);
 begin
-  if FClosing or FOperationBusy then
+  if FClosing then
     Exit;
+  if FOperationBusy then
+  begin
+    CheckDeleteFinished;
+    Exit;
+  end;
   UpdateQueueDisplay;
   UpdateActionState;
   UpdateServerState;
@@ -2473,6 +2659,11 @@ end;
 
 procedure TPowerFTPMainForm.MainClose(Sender: TObject; var CloseAction: TCloseAction);
 begin
+  if FOperationBusy then
+  begin
+    CloseAction := caNone;
+    Exit;
+  end;
   if (not FClosing) and (FQueue <> nil) and FQueue.Busy then
   begin
     if not ConfirmDialog('Close PowerFTP', 'Transfers are still running. Closing PowerFTP will cancel them. Continue?', 'Close', True) then
