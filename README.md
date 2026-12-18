@@ -26,9 +26,10 @@ Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
   delete, import and export sites. The editor includes a live connection test.
 - **Encrypted site and Serve passwords** using the cross-platform substitute described under
   [Data and security](#data-and-security).
-- **Transfer queue** with up to two concurrent transfers, recursive folder transfers, file
-  percentages, folder finished/total counts, overwrite confirmation, cancel current transfers,
-  retry failed transfers and clear finished rows.
+- **Transfer queue** with up to two concurrent transfers, reused authenticated connections for
+  many small files, two parallel streams per recursive folder transfer, file percentages, folder
+  finished/total counts, overwrite confirmation, cancel current transfers, retry failed transfers
+  and clear finished rows.
 - **Built-in FTP/FTPS server** for receiving files. It uses passive mode, explicit TLS by default,
   a per-start self-signed certificate, and opens a receiver QR dialog automatically. The QR payload
   is a `powerftp://receiver?...` link with the current LAN address, port, protocol, username and
@@ -103,8 +104,8 @@ override either. To package an existing `dist\PowerFTP.exe` without recompiling:
 build-msi.bat -SkipBuild -WixDir "C:\Program Files (x86)\WiX Toolset v3.14\bin"
 ```
 
-The result is `dist\PowerFTP-0.9.3.6-win64.msi`. Installation requires elevation. The product
-version remains v0.9.3; 0.9.3.6 is the installer/build revision. Neither the executable nor the
+The result is `dist\PowerFTP-0.9.3.7-win64.msi`. Installation requires elevation. The product
+version remains v0.9.3; 0.9.3.7 is the installer/build revision. Neither the executable nor the
 MSI is code-signed, so sign both with your own certificate before public distribution.
 
 ### Run from source / development build

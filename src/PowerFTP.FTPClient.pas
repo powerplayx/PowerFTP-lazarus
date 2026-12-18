@@ -31,6 +31,7 @@ type
     property Site: TSiteProfile read FSite;
     function Connect: Boolean;
     procedure Disconnect;
+    procedure Abort;
     function ListDirectory(const Path: string; Entries: TList; out Error: string): Boolean;
     function MakeDirectory(const Path: string; out Error: string): Boolean;
     function RemoveFile(const Path: string; out Error: string): Boolean;
@@ -58,6 +59,7 @@ type
   TPowerFTPSend = class(TFTPSend)
   private
     FWantTLS: Boolean;
+    function EnsureBinaryMode(out Error: string): Boolean;
   public
     function LoginSecure(out Error: string): Boolean;
     function FetchRaw(const Command: string; out Raw: string; out Error: string): Boolean;
@@ -101,6 +103,7 @@ begin
   Result := False;
   Error := '';
   FCanResume := False;
+  FBinaryMode := False;
   FIsTLS := False;
   FIsDataTLS := False;
   try
@@ -161,17 +164,13 @@ begin
         Exit;
       end;
     end;
-    FTPCommand('TYPE I');
-    FTPCommand('STRU F');
-    FTPCommand('MODE S');
-    if FTPCommand('REST 0') = 350 then
+    if FTPCommand('TYPE I') div 100 <> 2 then
     begin
-      if FTPCommand('REST 1') = 350 then
-      begin
-        FTPCommand('REST 0');
-        FCanResume := True;
-      end;
+      Error := 'The server rejected binary mode: ' + SafeErrorText(ResultString, 'unexpected reply.');
+      FSock.CloseSocket;
+      Exit;
     end;
+    FBinaryMode := True;
     Result := True;
   except
     on E: Exception do
@@ -199,6 +198,7 @@ begin
     Error := 'The server rejected TYPE A: ' + SafeErrorText(ResultString, 'unexpected reply.');
     Exit;
   end;
+  FBinaryMode := False;
   if not DataSocket then
   begin
     Error := 'Could not open a passive data connection: ' + SafeErrorText(ResultString, 'unexpected reply.');
@@ -223,6 +223,20 @@ begin
   Result := True;
 end;
 
+function TPowerFTPSend.EnsureBinaryMode(out Error: string): Boolean;
+begin
+  Result := True;
+  Error := '';
+  if FBinaryMode then
+    Exit;
+  if FTPCommand('TYPE I') div 100 <> 2 then
+  begin
+    Error := 'The server rejected binary mode: ' + SafeErrorText(ResultString, 'unexpected reply.');
+    Exit(False);
+  end;
+  FBinaryMode := True;
+end;
+
 function TPowerFTPSend.DownloadDirect(const RemoteFile, LocalFile: string;
   OnBytes: TClientTransferBytesEvent; IsCancelled: TClientCancelEvent;
   out Error: string): Boolean;
@@ -241,11 +255,8 @@ begin
   try
     if FileExists(TempFile) then
       SysUtils.DeleteFile(TempFile);
-    if FTPCommand('TYPE I') div 100 <> 2 then
-    begin
-      Error := 'The server rejected binary mode: ' + SafeErrorText(ResultString, 'unexpected reply.');
+    if not EnsureBinaryMode(Error) then
       Exit;
-    end;
     if not DataSocket then
     begin
       Error := 'Could not open a passive data connection: ' + SafeErrorText(ResultString, 'unexpected reply.');
@@ -376,11 +387,8 @@ begin
       Error := 'The local file no longer exists: ' + LocalFile;
       Exit;
     end;
-    if FTPCommand('TYPE I') div 100 <> 2 then
-    begin
-      Error := 'The server rejected binary mode: ' + SafeErrorText(ResultString, 'unexpected reply.');
+    if not EnsureBinaryMode(Error) then
       Exit;
-    end;
     if not DataSocket then
     begin
       Error := 'Could not open a passive data connection: ' + SafeErrorText(ResultString, 'unexpected reply.');
@@ -548,6 +556,7 @@ begin
   if FSession <> nil then
   begin
     S := TPowerFTPSend(FSession);
+    FSession := nil;
     try
       if FConnected then
         S.Logout
@@ -555,7 +564,24 @@ begin
         S.Sock.CloseSocket;
     except
     end;
+    S.Free;
+  end;
+  FConnected := False;
+end;
+
+procedure TFTPClient.Abort;
+var
+  S: TPowerFTPSend;
+begin
+  if FSession <> nil then
+  begin
+    S := TPowerFTPSend(FSession);
     FSession := nil;
+    try
+      S.Sock.CloseSocket;
+    except
+    end;
+    S.Free;
   end;
   FConnected := False;
 end;
