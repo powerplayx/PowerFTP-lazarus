@@ -115,8 +115,8 @@ override either. To package an existing `dist\PowerFTP.exe` without recompiling:
 build-msi.bat -SkipBuild -WixDir "C:\Program Files (x86)\WiX Toolset v3.14\bin"
 ```
 
-The result is `dist\PowerFTP-1.10-win64.msi`. Installation requires elevation. This build reports
-version 1.10 (0.93 + build 17/100). The upstream feature baseline remains v0.9.3. Neither the
+The result is `dist\PowerFTP-1.11-win64.msi`. Installation requires elevation. This build reports
+version 1.11 (0.93 + build 18/100). The upstream feature baseline remains v0.9.3. Neither the
 executable nor the MSI is code-signed, so sign both with your own certificate before public
 distribution.
 

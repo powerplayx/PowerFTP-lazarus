@@ -3,7 +3,7 @@
   <Product Id="*"
            Name="PowerFTP"
            Language="1033"
-           Version="1.10"
+           Version="1.11"
            Manufacturer="PowerFTP"
            UpgradeCode="60335F36-A951-4A86-9A6E-25D55B286DDC">
     <Package InstallerVersion="500"

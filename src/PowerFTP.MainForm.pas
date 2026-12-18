@@ -33,8 +33,6 @@ type
     FClosing: Boolean;
     FOperationBusy: Boolean;
     FOperationStartedAt: TDateTime;
-    FRemoteKeepAliveAt: TDateTime;
-    FRemotePingFailed: Boolean;
     FPropertiesThread: TThread;
     FPropertiesReturnText: string;
     FPropertiesReturnTone: TStatusTone;
@@ -84,7 +82,6 @@ type
     procedure UpdateDeleteProgress(AWorker: TThread);
     procedure UpdatePropertiesProgress(AWorker: TThread);
     procedure CancelWaitClicked(Sender: TObject);
-    procedure KeepRemoteConnectionAlive;
     function ReconnectRemoteClient: Boolean;
     procedure RefreshRemoteAfterOperation;
     procedure LockUiForOperation;
@@ -705,7 +702,7 @@ var
   SelectedFiles, SelectedFolders: Integer;
   SameModified, SamePermission, SameOwner: Boolean;
   FirstModified: TDateTime;
-  FirstPermission, FirstOwner, SiteText, FullDisplay: string;
+  FirstPermission, FirstOwner, SiteText, FullDisplay, FilesText, FoldersText: string;
 begin
   Lines := TStringList.Create;
   Result := Lines;
@@ -735,8 +732,16 @@ begin
   end
   else
   begin
+    if SelectedFiles = 1 then
+      FilesText := '1 file'
+    else
+      FilesText := IntToStr(SelectedFiles) + ' files';
+    if SelectedFolders = 1 then
+      FoldersText := '1 folder'
+    else
+      FoldersText := IntToStr(SelectedFolders) + ' folders';
     Lines.Add('Selected items: ' + IntToStr(FItems.Count) + ' (' +
-      IntToStr(SelectedFiles) + ' files, ' + IntToStr(SelectedFolders) + ' folders)');
+      FilesText + ', ' + FoldersText + ')');
     Lines.Add('Type: Multiple items');
     Lines.Add('Location: ' + FRootPath);
   end;
@@ -1851,8 +1856,6 @@ begin
     Exit;
   FOperationBusy := True;
   FOperationStartedAt := Now;
-  FRemoteKeepAliveAt := Now - (25 / SecsPerDay);
-  FRemotePingFailed := False;
   SetWaitMessage(AMessage);
   if FWaitCancelBtn <> nil then
   begin
@@ -2006,17 +2009,6 @@ begin
   end;
 end;
 
-procedure TPowerFTPMainForm.KeepRemoteConnectionAlive;
-begin
-  if (not FConnected) or (FRemoteClient = nil) or FRemotePingFailed then
-    Exit;
-  if (Now - FRemoteKeepAliveAt) * SecsPerDay < 20 then
-    Exit;
-  FRemoteKeepAliveAt := Now;
-  if not FRemoteClient.NoOp then
-    FRemotePingFailed := True;
-end;
-
 function TPowerFTPMainForm.ReconnectRemoteClient: Boolean;
 var
   Site: TSiteProfile;
@@ -2047,8 +2039,6 @@ begin
     end;
     FRemoteClient := Client;
     Client := nil;
-    FRemoteKeepAliveAt := Now;
-    FRemotePingFailed := False;
     Result := True;
   finally
     Client.Free;
@@ -2060,15 +2050,11 @@ procedure TPowerFTPMainForm.RefreshRemoteAfterOperation;
 begin
   if not (FConnected and (FRemoteClient <> nil)) then
     Exit;
-  if FRemotePingFailed then
+  if not ReconnectRemoteClient then
   begin
-    FRemotePingFailed := False;
-    if not ReconnectRemoteClient then
-    begin
-      ShowErrorDialog('Could not reconnect',
-        'The background operation finished, but the remote folder connection could not be restored. Reconnect and try again.');
-      Exit;
-    end;
+    ShowErrorDialog('Could not reconnect',
+      'The background operation finished, but the remote folder connection could not be restored. Reconnect and try again.');
+    Exit;
   end;
   LoadRemote(FRemotePath, False, False);
 end;
@@ -2237,6 +2223,8 @@ begin
     Worker.Free;
     EndOperation;
     SetStatus('Properties cancelled.', stNormal);
+    if (not WasLocal) and FConnected and (FConnectedSite <> nil) then
+      ReconnectRemoteClient;
     if WasLocal then
       FLocalPane.FocusList
     else if FRemotePane.Visible then
@@ -2256,6 +2244,8 @@ begin
   finally
     Lines.Free;
   end;
+  if (not WasLocal) and FConnected and (FConnectedSite <> nil) then
+    ReconnectRemoteClient;
   if WasLocal then
     FLocalPane.FocusList
   else if FRemotePane.Visible then
@@ -4077,7 +4067,6 @@ begin
     Exit;
   if FOperationBusy then
   begin
-    KeepRemoteConnectionAlive;
     if FPermissionThread <> nil then
       CheckPermissionsFinished
     else if FPropertiesThread <> nil then
