@@ -9,6 +9,10 @@ uses
   Interfaces, Forms, SysUtils, Classes,
   PowerFTP.MainForm;
 
+{$IFDEF WINDOWS}
+{$R *.res}
+{$ENDIF}
+
 var
   MainForm: TPowerFTPMainForm;
 begin

@@ -43,9 +43,11 @@ licensing terms for details.
 
 ## OpenSSL
 
-FTPS support loads OpenSSL 3 shared libraries at runtime. OpenSSL is not bundled with this
-repository. OpenSSL 3 is distributed under the Apache License 2.0. Install it separately or
-supply the appropriate OpenSSL 3 DLLs alongside the Windows executable.
+FTPS support loads OpenSSL 3 shared libraries at runtime. OpenSSL 3 is distributed under the
+Apache License 2.0. The Windows build bundles the unmodified OpenSSL 3.5.10 x64 runtime
+libraries `libcrypto-3-x64.dll` and `libssl-3-x64.dll` in `vendor/openssl/win64`; their
+license is in `vendor/openssl/win64/LICENSE.txt` and is installed as
+`licenses\OpenSSL-LICENSE.txt`. On Linux, install OpenSSL 3 runtime libraries separately.
 
 ## OpenSSL dynamic loading
 

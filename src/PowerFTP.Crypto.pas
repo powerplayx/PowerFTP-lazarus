@@ -42,11 +42,12 @@ uses
 const
   CipherPrefix = 'pfa1:';
 
-function RandomBytes(Count: Integer): AnsiString;
 {$IFDEF WINDOWS}
 function SystemFunction036(var Buffer; Length: LongWord): Boolean; stdcall;
   external 'advapi32.dll' name 'SystemFunction036';
 {$ENDIF}
+
+function RandomBytes(Count: Integer): AnsiString;
 {$IFDEF UNIX}
 var
   FS: TFileStream;

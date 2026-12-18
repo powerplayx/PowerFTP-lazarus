@@ -15,5 +15,8 @@ copy /Y "%~dp0assets\powerftp.png" "%~dp0dist\assets\" >nul
 copy /Y "%~dp0assets\powerftp-*.png" "%~dp0dist\assets\" >nul
 copy /Y "%~dp0LICENSE" "%~dp0dist\" >nul
 copy /Y "%~dp0THIRD-PARTY-NOTICES.md" "%~dp0dist\" >nul
+if not exist "%~dp0dist\licenses" mkdir "%~dp0dist\licenses"
+copy /Y "%~dp0vendor\openssl\win64\*.dll" "%~dp0dist\" >nul
+copy /Y "%~dp0vendor\openssl\win64\LICENSE.txt" "%~dp0dist\licenses\OpenSSL-LICENSE.txt" >nul
 echo Built: %~dp0dist\PowerFTP.exe
 endlocal

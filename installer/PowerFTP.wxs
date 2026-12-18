@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="PowerFTP"
+           Language="1033"
+           Version="0.9.3.3"
+           Manufacturer="PowerFTP"
+           UpgradeCode="60335F36-A951-4A86-9A6E-25D55B286DDC">
+    <Package InstallerVersion="500"
+             Compressed="yes"
+             InstallScope="perMachine"
+             InstallPrivileges="elevated"
+             Platform="x64"
+             Manufacturer="PowerFTP"
+             Description="PowerFTP dual-pane FTP and FTPS client"
+             Comments="Includes the OpenSSL 3.5.10 x64 runtime for FTPS." />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="PowerFTP.ico" SourceFile="..\assets\powerftp.ico" />
+    <Property Id="ARPPRODUCTICON" Value="PowerFTP.ico" />
+    <Property Id="ARPCOMMENTS" Value="Dual-pane FTP and FTPS client" />
+
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+    <WixVariable Id="WixUILicenseRtf" Value="license.rtf" />
+    <UIRef Id="WixUI_InstallDir" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="PowerFTP lazarus">
+          <Directory Id="AssetsFolder" Name="assets" />
+          <Directory Id="LicensesFolder" Name="licenses" />
+        </Directory>
+      </Directory>
+      <Directory Id="CommonProgramsFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="PowerFTP lazarus" />
+      </Directory>
+      <Directory Id="DesktopFolder" Name="Desktop" />
+    </Directory>
+
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="MainExecutable" Guid="CA3091BF-6769-4FF7-820A-409D84BF9CD7" Win64="yes">
+        <File Id="PowerFTPExe" Name="PowerFTP.exe" Source="..\dist\PowerFTP.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="Documentation" Guid="875E35CC-EBDB-4D41-815D-53929E3D244C" Win64="yes">
+        <File Id="LicenseFile" Name="LICENSE" Source="..\LICENSE" KeyPath="yes" />
+        <File Id="ThirdPartyNotices" Name="THIRD-PARTY-NOTICES.md" Source="..\THIRD-PARTY-NOTICES.md" />
+      </Component>
+      <Component Id="OpenSslRuntime" Guid="A3183083-A142-4AEE-97E2-E60AD723A255" Win64="yes">
+        <File Id="LibCrypto" Name="libcrypto-3-x64.dll" Source="..\vendor\openssl\win64\libcrypto-3-x64.dll" KeyPath="yes" />
+        <File Id="LibSsl" Name="libssl-3-x64.dll" Source="..\vendor\openssl\win64\libssl-3-x64.dll" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="AssetsFolder">
+      <Component Id="ApplicationAssets" Guid="5D66F8DD-1193-4DE5-A3F1-F6AD4D4B837F" Win64="yes">
+        <File Id="IconIco" Name="powerftp.ico" Source="..\dist\assets\powerftp.ico" KeyPath="yes" />
+        <File Id="IconPng" Name="powerftp.png" Source="..\dist\assets\powerftp.png" />
+        <File Id="Icon16" Name="powerftp-16.png" Source="..\dist\assets\powerftp-16.png" />
+        <File Id="Icon32" Name="powerftp-32.png" Source="..\dist\assets\powerftp-32.png" />
+        <File Id="Icon48" Name="powerftp-48.png" Source="..\dist\assets\powerftp-48.png" />
+        <File Id="Icon64" Name="powerftp-64.png" Source="..\dist\assets\powerftp-64.png" />
+        <File Id="Icon128" Name="powerftp-128.png" Source="..\dist\assets\powerftp-128.png" />
+        <File Id="Icon256" Name="powerftp-256.png" Source="..\dist\assets\powerftp-256.png" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="LicensesFolder">
+      <Component Id="OpenSslLicense" Guid="3EF1832D-4AA2-4A26-8051-01905C575FFD" Win64="yes">
+        <File Id="OpenSslLicenseFile" Name="OpenSSL-LICENSE.txt" Source="..\vendor\openssl\win64\LICENSE.txt" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="ApplicationProgramsFolder">
+      <Component Id="ApplicationShortcut" Guid="43042227-EEE0-4775-AFB9-9785CCB739A5" Win64="yes">
+        <Shortcut Id="StartMenuShortcut"
+                  Name="PowerFTP"
+                  Description="PowerFTP dual-pane FTP and FTPS client"
+                  Target="[INSTALLFOLDER]PowerFTP.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="PowerFTP.ico" />
+        <RemoveFolder Id="RemoveApplicationProgramsFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKLM" Key="Software\PowerFTP" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="BE5B8FF8-B6FC-4422-81D5-BD41BFFB7158" Win64="yes">
+        <Shortcut Id="DesktopPowerFTP"
+                  Name="PowerFTP lazarus"
+                  Description="PowerFTP dual-pane FTP and FTPS client"
+                  Target="[INSTALLFOLDER]PowerFTP.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="PowerFTP.ico" />
+        <RegistryValue Root="HKCU" Key="Software\PowerFTP" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="ProductFeature"
+             Title="PowerFTP"
+             Description="PowerFTP dual-pane FTP and FTPS client, icons, documentation and the OpenSSL 3 runtime."
+             Level="1"
+             ConfigurableDirectory="INSTALLFOLDER">
+      <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="ApplicationAssets" />
+      <ComponentRef Id="Documentation" />
+      <ComponentRef Id="OpenSslRuntime" />
+      <ComponentRef Id="OpenSslLicense" />
+      <ComponentRef Id="ApplicationShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+  </Product>
+</Wix>

@@ -121,7 +121,8 @@ type
 implementation
 
 uses
-  BaseUnix, ssl_openssl3, DateUtils, Math, synsock, PowerFTP.FileOps;
+  {$IFDEF UNIX}BaseUnix,{$ENDIF}
+  ssl_openssl3, DateUtils, Math, synsock, PowerFTP.FileOps;
 
 type
   TServerSSL = class(TSSLOpenSSL3)

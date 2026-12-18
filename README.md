@@ -50,15 +50,15 @@ Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
 ## Requirements
 
 - Lazarus 4.8 or newer with the GTK3 widgetset for a Linux build, and Free Pascal 3.2.2 or newer.
-- OpenSSL 3 runtime libraries (`libssl.so.3`, `libcrypto.so.3` on Linux; the OpenSSL 3 DLLs on
-  Windows) available to the process.
+- OpenSSL 3 runtime libraries available to the process (`libssl.so.3`, `libcrypto.so.3` on Linux).
+  The Windows build bundles the OpenSSL 3.5.10 x64 runtime DLLs in `vendor/openssl/win64`.
 - The LCL, FCL, and the FPQRCodeGen unit that ships with FPC's `fcl-image` package.
 
 The checked-in project was built and tested on Linux x86-64 with FPC 3.2.2 using a Lazarus
 installation that includes the GTK3 units. The build machine's system Lazarus 4.8 did not contain
-those units, so the final local build used a user-local Lazarus (4.99 snapshot) installation. A
-Windows batch build script is included, but no Windows compiler was available in the development
-environment, so the Windows target has not been compiled or tested here.
+those units, so the final local build used a user-local Lazarus (4.99 snapshot) installation. The
+Windows x86-64 target has also been built with Lazarus 4.8 / FPC 3.2.2 and smoke-tested, including
+FTP/FTPS round-trip and transfer-queue checks.
 
 ## Build and run
 
@@ -81,7 +81,30 @@ build-windows.bat
 ```
 
 The script uses `lazbuild --ws=win32 --os=win64 --cpu=x86_64`. Building a Windows target from
-Linux requires an FPC/Lazarus cross-compiler. Copy `dist\assets` next to the executable.
+Linux requires an FPC/Lazarus cross-compiler. The script copies the icons, license notices and
+bundled OpenSSL DLLs into `dist` next to the executable.
+
+### Windows MSI
+
+The WiX v3 project is `installer/PowerFTP.wxs`. It builds a per-machine MSI that installs to
+Program Files, adds Start Menu and Desktop shortcuts plus an uninstall entry, and includes the
+OpenSSL 3.5.10 x64 runtime. To compile the Win64 executable and then build the installer:
+
+```bat
+build-msi.bat
+```
+
+The script uses Lazarus from `%LAZARUS_DIR%` (default `C:\Lazarus`) and finds WiX Toolset v3.14
+through `%WIX%`, `PATH`, or its default Program Files folder. Pass `-LazarusDir` or `-WixDir` to
+override either. To package an existing `dist\PowerFTP.exe` without recompiling:
+
+```bat
+build-msi.bat -SkipBuild -WixDir "C:\Program Files (x86)\WiX Toolset v3.14\bin"
+```
+
+The result is `dist\PowerFTP-0.9.3.3-win64.msi`. Installation requires elevation. The product
+version remains v0.9.3; 0.9.3.3 is the installer/build revision. Neither the executable nor the
+MSI is code-signed, so sign both with your own certificate before public distribution.
 
 ### Run from source / development build
 
@@ -141,12 +164,14 @@ directory and uses the local FPC installation.
 | Path | Purpose |
 | --- | --- |
 | `src/` | All application units (Lazarus forms and controls, storage, FTP client/server, queue) |
-| `PowerFTP.lpr`, `PowerFTP.lpi` | Entry point and Lazarus project |
+| `PowerFTP.lpr`, `PowerFTP.lpi`, `PowerFTP.ico` | Entry point, Lazarus project, and executable icon |
 | `vendor/synapse/` | Synapse networking library (BSD-style license) |
+| `vendor/openssl/` | OpenSSL 3.5.10 x64 runtime DLLs and license used by the Windows build |
+| `installer/` | WiX v3 MSI project and installer license text |
 | `assets/` | Application icons (ICO and PNG sizes) |
 | `docs/screenshots/` | Screenshots used in this README |
 | `tests/` | Headless core, server/client and queue tests |
-| `dist/` | Built Linux x86-64 executable, icons, and bundled license notices |
+| `dist/` | Built executables, icons, bundled license notices, and the Windows MSI |
 
 ## Upstream and scope
 
@@ -158,22 +183,22 @@ development is not included in this repository.
 
 Known differences from the Windows release:
 
-- The Windows MSI installer, Start Menu setup and Windows shell (Explorer) context-menu integration
-  are not included.
+- Windows shell (Explorer) context-menu integration is not included.
 - On a very short window, pane lists are compressed rather than placed in an outer vertical
   scroll area; the minimum window size is 720×600.
 - External drag-and-drop does not draw a live target highlight; the drop itself is supported.
 - The Serve TLS certificate is generated anew each time the server starts rather than persisted.
 - Passwords use the cross-platform AES/HMAC store described above instead of Windows DPAPI.
-- The Windows target is provided as a build script only; it was not validated in this environment.
 
 ## License and third-party notices
 
 This project's original source is released under the MIT License; see [LICENSE](LICENSE) and
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Synapse is vendored under its BSD-style license
 (see `vendor/synapse/README.md`). QR generation uses FPC's FPQRCodeGen (Nayuki QR Code generator,
-MIT, as distributed with FPC/fcl-image). The vendored `ssl_openssl3_lib.pas` has one type-width
-correction so X509 time adjustment works on 64-bit Linux.
+MIT, as distributed with FPC/fcl-image). The Windows package bundles OpenSSL 3.5.10 x64 under the
+Apache License 2.0; its license is in `vendor/openssl/win64/LICENSE.txt` and is installed as
+`licenses\OpenSSL-LICENSE.txt`. The vendored `ssl_openssl3_lib.pas` has one type-width correction
+so X509 time adjustment works on 64-bit Linux.
 
 PowerFTP is an independent implementation and is not affiliated with or endorsed by the original
 PowerFTP-win author.

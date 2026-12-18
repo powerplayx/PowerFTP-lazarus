@@ -31,8 +31,10 @@ function LocalTotalBytes(const Tree: TLocalPathList; const Root: string): Int64;
 
 implementation
 
+{$IFDEF UNIX}
 uses
   BaseUnix;
+{$ENDIF}
 
 constructor TLocalPathList.Create;
 begin
