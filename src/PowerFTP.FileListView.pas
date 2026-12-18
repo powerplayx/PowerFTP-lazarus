@@ -33,6 +33,7 @@ type
     FOnContextMenu: TFileViewContextEvent;
     FOnSelectionChanged: TFileViewNotify;
     FOnTreeRequest: TFileViewNotify;
+    FOnPropertiesRequest: TFileViewNotify;
     FManualColumns: Boolean;
     FColumnWidths: array[TFileColumn] of Integer;
     FColumns: array[0..5] of TFileColumn;
@@ -118,6 +119,7 @@ type
     property OnContextMenu: TFileViewContextEvent read FOnContextMenu write FOnContextMenu;
     property OnSelectionChanged: TFileViewNotify read FOnSelectionChanged write FOnSelectionChanged;
     property OnTreeRequest: TFileViewNotify read FOnTreeRequest write FOnTreeRequest;
+    property OnPropertiesRequest: TFileViewNotify read FOnPropertiesRequest write FOnPropertiesRequest;
   end;
 
 implementation
@@ -1148,6 +1150,13 @@ begin
     Key := 0;
     if Assigned(FOnTreeRequest) then
       FOnTreeRequest;
+    Exit;
+  end;
+  if (ssAlt in Shift) and (Key = VK_RETURN) then
+  begin
+    Key := 0;
+    if Assigned(FOnPropertiesRequest) then
+      FOnPropertiesRequest;
     Exit;
   end;
   case Key of

@@ -30,6 +30,7 @@ function DeleteLocalPath(const Path: string; Errors: TStrings;
   OnDeleted: TPathItemEvent = nil; IsCancelled: TPathCancelEvent = nil): Boolean;
 function EnsureLocalDirectory(const Path: string; out Error: string): Boolean;
 function LocalTotalBytes(const Tree: TLocalPathList; const Root: string): Int64;
+function IsSymlink(const Path: string): Boolean;
 
 implementation
 

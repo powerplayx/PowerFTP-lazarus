@@ -48,6 +48,9 @@ Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
   columns, and horizontal/vertical scrolling are implemented in the custom file grid.
 - **Selection** by checkbox or highlighted row, with Select all, Unselect, Reverse selection and a
   lazy local/remote folder Tree in the right-click/long-press menu (Ctrl+A, Ctrl+U, Ctrl+T).
+- **Properties** — right-click or press Alt+Enter on checked or highlighted items to see location,
+  full path, recursive total size, total file/folder counts, modified time, and remote
+  permissions/owner. Folder totals are scanned in the background with progress and Cancel.
 - **Drag and drop from the desktop** — drop files/folders on the remote pane to upload or on the
   local pane to copy into the current folder, with overwrite confirmation.
 - **Blue, dark and light themes**, hidden-file display, app zoom (80/100/125/150%, applied after a
@@ -112,8 +115,8 @@ override either. To package an existing `dist\PowerFTP.exe` without recompiling:
 build-msi.bat -SkipBuild -WixDir "C:\Program Files (x86)\WiX Toolset v3.14\bin"
 ```
 
-The result is `dist\PowerFTP-1.09-win64.msi`. Installation requires elevation. This build reports
-version 1.09 (0.93 + build 16/100). The upstream feature baseline remains v0.9.3. Neither the
+The result is `dist\PowerFTP-1.10-win64.msi`. Installation requires elevation. This build reports
+version 1.10 (0.93 + build 17/100). The upstream feature baseline remains v0.9.3. Neither the
 executable nor the MSI is code-signed, so sign both with your own certificate before public
 distribution.
 

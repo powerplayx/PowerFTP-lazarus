@@ -35,6 +35,9 @@ type
     FOperationStartedAt: TDateTime;
     FRemoteKeepAliveAt: TDateTime;
     FRemotePingFailed: Boolean;
+    FPropertiesThread: TThread;
+    FPropertiesReturnText: string;
+    FPropertiesReturnTone: TStatusTone;
     FDeleteThread: TThread;
     FPermissionThread: TThread;
     FServerForm: TServerForm;
@@ -79,6 +82,7 @@ type
     function OperationElapsedText: string;
     procedure UpdatePermissionProgress(AWorker: TThread);
     procedure UpdateDeleteProgress(AWorker: TThread);
+    procedure UpdatePropertiesProgress(AWorker: TThread);
     procedure CancelWaitClicked(Sender: TObject);
     procedure KeepRemoteConnectionAlive;
     function ReconnectRemoteClient: Boolean;
@@ -89,6 +93,8 @@ type
     procedure CheckDeleteFinished;
     procedure StartPermissionWorker(AWorker: TThread; const AMessage: string);
     procedure CheckPermissionsFinished;
+    procedure StartPropertiesWorker(AWorker: TThread; const AMessage: string);
+    procedure CheckPropertiesFinished;
     procedure UpdateQueueDisplay;
     function StatusToneColor(ATone: TStatusTone): TColor;
     function CurrentSite: TSiteProfile;
@@ -120,6 +126,7 @@ type
     procedure PaneRename(Sender: TObject);
     procedure PaneDelete(Sender: TObject);
     procedure PanePermissions(Sender: TObject);
+    procedure PaneProperties(Sender: TObject);
     procedure PaneActivate(Sender: TObject; Entry: TFileEntry);
     procedure PaneSelectionChanged(Sender: TObject);
     procedure PaneTreeRequest(Sender: TObject);
@@ -131,6 +138,8 @@ type
     procedure RemoteRename;
     procedure LocalDelete;
     procedure RemoteDelete;
+    procedure LocalProperties;
+    procedure RemoteProperties;
     procedure RemotePermissions;
     procedure LocalActivate(Entry: TFileEntry);
     procedure RemoteActivate(Entry: TFileEntry);
@@ -378,6 +387,428 @@ begin
 end;
 
 type
+  TPropertiesWorker = class(TThread)
+  private
+    FIsLocal: Boolean;
+    FRootPath: string;
+    FSite: TSiteProfile;
+    FItems: TList;
+    FErrors: TStringList;
+    FLock: TCriticalSection;
+    FProcessedCount: Integer;
+    FTotalBytes: Int64;
+    FTotalFiles: Integer;
+    FTotalFolders: Integer;
+    FCancelRequested: Boolean;
+    function IsCancelled: Boolean;
+    procedure AddItem(AIsFile: Boolean; ASize: Int64);
+    function FullPathOf(E: TFileEntry): string;
+    procedure ScanLocalFolder(const APath: string; Depth: Integer);
+    procedure ScanRemoteFolder(Client: TFTPClient; const APath: string; Depth: Integer);
+  protected
+    procedure Execute; override;
+  public
+    constructor CreateForSelection(AIsLocal: Boolean; const ARootPath: string;
+      ASite: TSiteProfile; AItems: TList);
+    destructor Destroy; override;
+    procedure RequestCancel;
+    procedure GetProgress(out AProcessed: Integer; out ACancelled: Boolean);
+    function BuildProperties: TStringList;
+    function SelectionSubtitle: string;
+    property IsLocal: Boolean read FIsLocal;
+  end;
+
+constructor TPropertiesWorker.CreateForSelection(AIsLocal: Boolean;
+  const ARootPath: string; ASite: TSiteProfile; AItems: TList);
+begin
+  inherited Create(True);
+  FreeOnTerminate := False;
+  FIsLocal := AIsLocal;
+  FRootPath := ARootPath;
+  if ASite <> nil then
+    FSite := ASite.Clone
+  else
+    FSite := nil;
+  if AItems <> nil then
+    FItems := AItems
+  else
+    FItems := TList.Create;
+  FErrors := TStringList.Create;
+  FLock := TCriticalSection.Create;
+  FProcessedCount := 0;
+  FTotalBytes := 0;
+  FTotalFiles := 0;
+  FTotalFolders := 0;
+  FCancelRequested := False;
+end;
+
+destructor TPropertiesWorker.Destroy;
+var
+  I: Integer;
+begin
+  if FItems <> nil then
+  begin
+    for I := 0 to FItems.Count - 1 do
+      TObject(FItems[I]).Free;
+    FItems.Free;
+  end;
+  FSite.Free;
+  FErrors.Free;
+  FLock.Free;
+  inherited Destroy;
+end;
+
+function TPropertiesWorker.IsCancelled: Boolean;
+begin
+  FLock.Enter;
+  try
+    Result := FCancelRequested;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TPropertiesWorker.RequestCancel;
+begin
+  FLock.Enter;
+  try
+    FCancelRequested := True;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TPropertiesWorker.GetProgress(out AProcessed: Integer;
+  out ACancelled: Boolean);
+begin
+  FLock.Enter;
+  try
+    AProcessed := FProcessedCount;
+    ACancelled := FCancelRequested;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TPropertiesWorker.AddItem(AIsFile: Boolean; ASize: Int64);
+begin
+  FLock.Enter;
+  try
+    Inc(FProcessedCount);
+    if AIsFile then
+    begin
+      Inc(FTotalFiles);
+      Inc(FTotalBytes, ASize);
+    end
+    else
+      Inc(FTotalFolders);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TPropertiesWorker.FullPathOf(E: TFileEntry): string;
+begin
+  if FIsLocal then
+    Result := IncludeTrailingPathDelimiter(FRootPath) + E.Name
+  else if E.IsDirectory then
+    Result := CombineRemoteDirectory(FRootPath, E.Name)
+  else
+    Result := CombineRemotePath(FRootPath, E.Name);
+end;
+
+procedure TPropertiesWorker.ScanLocalFolder(const APath: string; Depth: Integer);
+var
+  Search: TSearchRec;
+  Res: LongInt;
+  Full: string;
+begin
+  if IsCancelled then
+    Exit;
+  if Depth > 64 then
+  begin
+    FErrors.Add(APath + '  -  Folder nesting is too deep.');
+    Exit;
+  end;
+  Res := FindFirst(IncludeTrailingPathDelimiter(APath) + '*', faAnyFile, Search);
+  if Res <> 0 then
+  begin
+    FErrors.Add(APath + '  -  Could not read the folder.');
+    Exit;
+  end;
+  try
+    while Res = 0 do
+    begin
+      if IsCancelled then
+        Break;
+      if (Search.Name <> '.') and (Search.Name <> '..') then
+      begin
+        Full := IncludeTrailingPathDelimiter(APath) + Search.Name;
+        if not IsSymlink(Full) then
+        begin
+          if (Search.Attr and faDirectory) <> 0 then
+          begin
+            AddItem(False, 0);
+            ScanLocalFolder(Full, Depth + 1);
+            if IsCancelled then
+              Break;
+          end
+          else
+            AddItem(True, Search.Size);
+        end;
+      end;
+      Res := FindNext(Search);
+    end;
+  finally
+    FindClose(Search);
+  end;
+end;
+
+procedure TPropertiesWorker.ScanRemoteFolder(Client: TFTPClient;
+  const APath: string; Depth: Integer);
+var
+  Entries: TList;
+  I: Integer;
+  E: TFileEntry;
+  Child, Err: string;
+begin
+  if IsCancelled then
+    Exit;
+  if Depth > 64 then
+  begin
+    FErrors.Add(APath + '  -  Folder nesting is too deep.');
+    Exit;
+  end;
+  Entries := TList.Create;
+  try
+    if not Client.ListDirectory(APath, Entries, Err) then
+    begin
+      FErrors.Add(APath + '  -  ' + Trim(Err));
+      Exit;
+    end;
+    for I := 0 to Entries.Count - 1 do
+    begin
+      if IsCancelled then
+        Break;
+      E := TFileEntry(Entries[I]);
+      if (E.Name = '') or (E.Name = '.') or (E.Name = '..') then
+        Continue;
+      if E.IsDirectory then
+      begin
+        Child := CombineRemoteDirectory(APath, E.Name);
+        AddItem(False, 0);
+        ScanRemoteFolder(Client, Child, Depth + 1);
+        if IsCancelled then
+          Break;
+      end
+      else
+        AddItem(True, E.Size);
+    end;
+  finally
+    for I := 0 to Entries.Count - 1 do
+      TObject(Entries[I]).Free;
+    Entries.Free;
+  end;
+end;
+
+procedure TPropertiesWorker.Execute;
+var
+  Client: TFTPClient;
+  I: Integer;
+  E: TFileEntry;
+  HasFolders: Boolean;
+begin
+  try
+    for I := 0 to FItems.Count - 1 do
+    begin
+      E := TFileEntry(FItems[I]);
+      if E.IsDirectory then
+        AddItem(False, 0)
+      else
+        AddItem(True, E.Size);
+    end;
+    if IsCancelled then
+      Exit;
+    HasFolders := False;
+    for I := 0 to FItems.Count - 1 do
+      if TFileEntry(FItems[I]).IsDirectory then
+      begin
+        HasFolders := True;
+        Break;
+      end;
+    if not HasFolders then
+      Exit;
+    if FIsLocal then
+    begin
+      for I := 0 to FItems.Count - 1 do
+      begin
+        if IsCancelled then
+          Exit;
+        E := TFileEntry(FItems[I]);
+        if E.IsDirectory and not IsSymlink(FullPathOf(E)) then
+          ScanLocalFolder(FullPathOf(E), 1);
+      end;
+    end
+    else
+    begin
+      Client := nil;
+      try
+        Client := TFTPClient.Create(FSite);
+        Client.TimeoutMs := 30000;
+        try
+          if not Client.Connect then
+            FErrors.Add('Could not connect to the server: ' + Trim(Client.LastError))
+          else
+          begin
+            for I := 0 to FItems.Count - 1 do
+            begin
+              if IsCancelled then
+                Break;
+              E := TFileEntry(FItems[I]);
+              if E.IsDirectory then
+                ScanRemoteFolder(Client, FullPathOf(E), 1);
+            end;
+          end;
+        finally
+          Client.Disconnect;
+        end;
+      finally
+        Client.Free;
+      end;
+    end;
+  except
+    on Ex: Exception do
+      FErrors.Add(Ex.Message);
+  end;
+end;
+
+function TPropertiesWorker.SelectionSubtitle: string;
+begin
+  if FItems.Count = 1 then
+  begin
+    if TFileEntry(FItems[0]).IsDirectory then
+      Result := 'Folder properties'
+    else
+      Result := 'File properties';
+  end
+  else if FItems.Count > 1 then
+    Result := IntToStr(FItems.Count) + ' selected items'
+  else
+    Result := 'Properties';
+end;
+
+function TPropertiesWorker.BuildProperties: TStringList;
+var
+  Lines: TStringList;
+  I: Integer;
+  First, E: TFileEntry;
+  SelectedFiles, SelectedFolders: Integer;
+  SameModified, SamePermission, SameOwner: Boolean;
+  FirstModified: TDateTime;
+  FirstPermission, FirstOwner, SiteText, FullDisplay: string;
+begin
+  Lines := TStringList.Create;
+  Result := Lines;
+  if FItems.Count = 0 then
+    Exit;
+  SelectedFiles := 0;
+  SelectedFolders := 0;
+  for I := 0 to FItems.Count - 1 do
+    if TFileEntry(FItems[I]).IsDirectory then
+      Inc(SelectedFolders)
+    else
+      Inc(SelectedFiles);
+  First := TFileEntry(FItems[0]);
+  if FItems.Count = 1 then
+  begin
+    Lines.Add('Name: ' + First.Name);
+    if First.IsDirectory then
+      Lines.Add('Type: Folder')
+    else
+      Lines.Add('Type: File');
+    Lines.Add('Location: ' + FRootPath);
+    FullDisplay := FullPathOf(First);
+    while (Length(FullDisplay) > 1) and
+      (FullDisplay[Length(FullDisplay)] in ['/', '\']) do
+      SetLength(FullDisplay, Length(FullDisplay) - 1);
+    Lines.Add('Full path: ' + FullDisplay);
+  end
+  else
+  begin
+    Lines.Add('Selected items: ' + IntToStr(FItems.Count) + ' (' +
+      IntToStr(SelectedFiles) + ' files, ' + IntToStr(SelectedFolders) + ' folders)');
+    Lines.Add('Type: Multiple items');
+    Lines.Add('Location: ' + FRootPath);
+  end;
+  Lines.Add('Total size: ' + FileSizeText(FTotalBytes) + ' (' +
+    FormatFloat('#,##0', FTotalBytes) + ' bytes)');
+  Lines.Add('Total files: ' + IntToStr(FTotalFiles));
+  Lines.Add('Total folders: ' + IntToStr(FTotalFolders));
+  SameModified := True;
+  FirstModified := First.Modified;
+  for I := 1 to FItems.Count - 1 do
+    if TFileEntry(FItems[I]).Modified <> FirstModified then
+      SameModified := False;
+  if (FItems.Count = 1) or SameModified then
+    Lines.Add('Modified: ' + ModTimeText(FirstModified))
+  else
+    Lines.Add('Modified: Varies');
+  if not FIsLocal then
+  begin
+    SamePermission := True;
+    SameOwner := True;
+    FirstPermission := First.Permission;
+    FirstOwner := First.Owner;
+    for I := 1 to FItems.Count - 1 do
+    begin
+      E := TFileEntry(FItems[I]);
+      if E.Permission <> FirstPermission then
+        SamePermission := False;
+      if E.Owner <> FirstOwner then
+        SameOwner := False;
+    end;
+    if SamePermission and (FirstPermission <> '') then
+      Lines.Add('Permissions: ' + FirstPermission)
+    else if SamePermission then
+      Lines.Add('Permissions: Unknown')
+    else
+      Lines.Add('Permissions: Varies');
+    if SameOwner and (FirstOwner <> '') then
+      Lines.Add('Owner: ' + FirstOwner)
+    else if SameOwner then
+      Lines.Add('Owner: Unknown')
+    else
+      Lines.Add('Owner: Varies');
+    if FSite <> nil then
+    begin
+      SiteText := Trim(FSite.Name);
+      if SiteText = '' then
+        SiteText := FSite.Host
+      else if Trim(FSite.Host) <> '' then
+        SiteText := SiteText + ' (' + FSite.EndpointLabel + ')';
+      Lines.Add('Site: ' + SiteText);
+    end;
+  end;
+  if FErrors.Count > 0 then
+  begin
+    Lines.Add('');
+    Lines.Add('Note: Some folders could not be read; totals may be incomplete.');
+    for I := 0 to FErrors.Count - 1 do
+    begin
+      if I >= 3 then
+        Break;
+      Lines.Add('  ' + FErrors[I]);
+    end;
+    if FErrors.Count > 3 then
+      Lines.Add('  ... and ' + IntToStr(FErrors.Count - 3) + ' more.');
+  end;
+  Lines.Add('');
+  Lines.Add('Totals include the selected items and everything inside selected folders.');
+  if FIsLocal then
+    Lines.Add('Symbolic links and junctions are not included.');
+end;
+
+type
   TPremissionWorker = class(TThread)
   private
     FSite: TSiteProfile;
@@ -592,6 +1023,7 @@ begin
   FOperationBusy := False;
   FDeleteThread := nil;
   FPermissionThread := nil;
+  FPropertiesThread := nil;
   FStorage := TStorage.Create;
   LastErr := FStorage.LastError;
   HadSettings := FileExists(FStorage.SettingsFilePath);
@@ -708,6 +1140,12 @@ begin
     FPermissionThread.WaitFor;
     FPermissionThread.Free;
     FPermissionThread := nil;
+  end;
+  if FPropertiesThread <> nil then
+  begin
+    FPropertiesThread.WaitFor;
+    FPropertiesThread.Free;
+    FPropertiesThread := nil;
   end;
   if FServerForm <> nil then
     FreeAndNil(FServerForm);
@@ -830,6 +1268,7 @@ begin
   FLocalPane.OnNewFolderRequest := @PaneNewFolder;
   FLocalPane.OnRenameRequest := @PaneRename;
   FLocalPane.OnDeleteRequest := @PaneDelete;
+  FLocalPane.OnPropertiesRequest := @PaneProperties;
   FLocalPane.OnActivateEntry := @PaneActivate;
   FLocalPane.OnSelectionChanged := @PaneSelectionChanged;
   FLocalPane.OnTreeRequest := @PaneTreeRequest;
@@ -843,6 +1282,7 @@ begin
   FRemotePane.OnRenameRequest := @PaneRename;
   FRemotePane.OnDeleteRequest := @PaneDelete;
   FRemotePane.OnPermissionRequest := @PanePermissions;
+  FRemotePane.OnPropertiesRequest := @PaneProperties;
   FRemotePane.OnActivateEntry := @PaneActivate;
   FRemotePane.OnSelectionChanged := @PaneSelectionChanged;
   FRemotePane.OnTreeRequest := @PaneTreeRequest;
@@ -1499,10 +1939,35 @@ begin
   SetWaitMessage(Msg);
 end;
 
+procedure TPowerFTPMainForm.UpdatePropertiesProgress(AWorker: TThread);
+var
+  Worker: TPropertiesWorker;
+  Processed: Integer;
+  Cancelled: Boolean;
+  CountText, Msg: string;
+begin
+  if AWorker = nil then
+    Exit;
+  Worker := TPropertiesWorker(AWorker);
+  Worker.GetProgress(Processed, Cancelled);
+  if Cancelled then
+    Msg := 'Cancelling... waiting for the current server command. Please wait.'
+  else
+  begin
+    if Processed = 1 then
+      CountText := '1 item scanned'
+    else
+      CountText := IntToStr(Processed) + ' items scanned';
+    Msg := 'Reading properties... ' + CountText + ' (' + OperationElapsedText + ').';
+  end;
+  SetWaitMessage(Msg);
+end;
+
 procedure TPowerFTPMainForm.CancelWaitClicked(Sender: TObject);
 var
   PermissionWorker: TPremissionWorker;
   DeleteWorker: TDeleteWorker;
+  PropertiesWorker: TPropertiesWorker;
 begin
   if FPermissionThread <> nil then
   begin
@@ -1527,6 +1992,17 @@ begin
       SetWaitMessage('Cancelling... Please wait.')
     else
       SetWaitMessage('Cancelling... waiting for the current server command. Please wait.');
+    Exit;
+  end;
+  if FPropertiesThread <> nil then
+  begin
+    PropertiesWorker := TPropertiesWorker(FPropertiesThread);
+    if PropertiesWorker.Finished then
+      Exit;
+    PropertiesWorker.RequestCancel;
+    if FWaitCancelBtn <> nil then
+      FWaitCancelBtn.Enabled := False;
+    SetWaitMessage('Cancelling... waiting for the current server command. Please wait.');
   end;
 end;
 
@@ -1718,6 +2194,72 @@ begin
   finally
     Errors.Free;
   end;
+end;
+
+procedure TPowerFTPMainForm.StartPropertiesWorker(AWorker: TThread; const AMessage: string);
+begin
+  if AWorker = nil then
+    Exit;
+  BeginOperation(AMessage, True);
+  FPropertiesThread := AWorker;
+  try
+    AWorker.Start;
+  except
+    FPropertiesThread := nil;
+    AWorker.Free;
+    EndOperation;
+    raise;
+  end;
+end;
+
+procedure TPowerFTPMainForm.CheckPropertiesFinished;
+var
+  Worker: TPropertiesWorker;
+  Lines: TStringList;
+  Subtitle: string;
+  Processed: Integer;
+  Cancelled, WasLocal: Boolean;
+begin
+  if FPropertiesThread = nil then
+    Exit;
+  Worker := TPropertiesWorker(FPropertiesThread);
+  if not Worker.Finished then
+  begin
+    UpdatePropertiesProgress(FPropertiesThread);
+    Exit;
+  end;
+  FPropertiesThread := nil;
+  Worker.WaitFor;
+  WasLocal := Worker.IsLocal;
+  Worker.GetProgress(Processed, Cancelled);
+  if Cancelled then
+  begin
+    Worker.Free;
+    EndOperation;
+    SetStatus('Properties cancelled.', stNormal);
+    if WasLocal then
+      FLocalPane.FocusList
+    else if FRemotePane.Visible then
+      FRemotePane.FocusList;
+    Exit;
+  end;
+  Lines := Worker.BuildProperties;
+  Subtitle := Worker.SelectionSubtitle;
+  Worker.Free;
+  EndOperation;
+  if FPropertiesReturnText <> '' then
+    SetStatus(FPropertiesReturnText, FPropertiesReturnTone)
+  else
+    SetStatus('Ready.', stNormal);
+  try
+    PropertiesDialog(Subtitle, Lines);
+  finally
+    Lines.Free;
+  end;
+  if WasLocal then
+    FLocalPane.FocusList
+  else if FRemotePane.Visible then
+    FRemotePane.FocusList;
 end;
 
 procedure TPowerFTPMainForm.StartPermissionWorker(AWorker: TThread; const AMessage: string);
@@ -2403,6 +2945,14 @@ begin
     RemotePermissions;
 end;
 
+procedure TPowerFTPMainForm.PaneProperties(Sender: TObject);
+begin
+  if TFilePane(Sender).LocalMode then
+    LocalProperties
+  else
+    RemoteProperties;
+end;
+
 procedure TPowerFTPMainForm.PaneActivate(Sender: TObject; Entry: TFileEntry);
 begin
   if Entry = nil then
@@ -2764,6 +3314,77 @@ begin
     Result := Result + LineEnding + '... and ' + IntToStr(Errors.Count - Shown) + ' more.';
   Result := Result + LineEnding + LineEnding +
     'The rest of the selection was still processed. Check your permissions and whether the server supports SITE CHMOD, then try again.';
+end;
+
+procedure TPowerFTPMainForm.LocalProperties;
+var
+  Entries, Snapshots: TList;
+  I: Integer;
+  Worker: TPropertiesWorker;
+begin
+  Entries := TList.Create;
+  Snapshots := TList.Create;
+  try
+    FLocalPane.GetActionEntries(Entries);
+    if Entries.Count = 0 then
+    begin
+      SetStatus('Check or highlight items to view properties.', stNormal);
+      Exit;
+    end;
+    for I := 0 to Entries.Count - 1 do
+      Snapshots.Add(TFileEntry(Entries[I]).Clone);
+    Worker := TPropertiesWorker.CreateForSelection(True, FLocalPath, nil, Snapshots);
+    Snapshots := nil;
+    FPropertiesReturnText := FBaseStatusText;
+    FPropertiesReturnTone := FBaseStatusTone;
+    StartPropertiesWorker(Worker, 'Reading properties... Please wait.');
+  finally
+    if Snapshots <> nil then
+    begin
+      for I := 0 to Snapshots.Count - 1 do
+        TObject(Snapshots[I]).Free;
+      Snapshots.Free;
+    end;
+    Entries.Free;
+  end;
+end;
+
+procedure TPowerFTPMainForm.RemoteProperties;
+var
+  Entries, Snapshots: TList;
+  I: Integer;
+  Worker: TPropertiesWorker;
+begin
+  if not FConnected or (FRemoteClient = nil) or (FConnectedSite = nil) then
+  begin
+    SetStatus('Not connected.', stError);
+    Exit;
+  end;
+  Entries := TList.Create;
+  Snapshots := TList.Create;
+  try
+    FRemotePane.GetActionEntries(Entries);
+    if Entries.Count = 0 then
+    begin
+      SetStatus('Check or highlight items to view properties.', stNormal);
+      Exit;
+    end;
+    for I := 0 to Entries.Count - 1 do
+      Snapshots.Add(TFileEntry(Entries[I]).Clone);
+    Worker := TPropertiesWorker.CreateForSelection(False, FRemotePath, FConnectedSite, Snapshots);
+    Snapshots := nil;
+    FPropertiesReturnText := FBaseStatusText;
+    FPropertiesReturnTone := FBaseStatusTone;
+    StartPropertiesWorker(Worker, 'Reading properties... Please wait.');
+  finally
+    if Snapshots <> nil then
+    begin
+      for I := 0 to Snapshots.Count - 1 do
+        TObject(Snapshots[I]).Free;
+      Snapshots.Free;
+    end;
+    Entries.Free;
+  end;
 end;
 
 procedure TPowerFTPMainForm.LocalDelete;
@@ -3459,6 +4080,8 @@ begin
     KeepRemoteConnectionAlive;
     if FPermissionThread <> nil then
       CheckPermissionsFinished
+    else if FPropertiesThread <> nil then
+      CheckPropertiesFinished
     else
       CheckDeleteFinished;
     Exit;

@@ -46,6 +46,7 @@ type
     FOnActivateEntry: TFilePaneEntryEvent;
     FOnSelectionChanged: TFilePaneNotifyEvent;
     FOnTreeRequest: TFilePaneNotifyEvent;
+    FOnPropertiesRequest: TFilePaneNotifyEvent;
     procedure CreateControls;
     procedure MakeLabel(ALabel: TLabel);
     function NewButton(const ACaption: string; AStyle: TFlatButtonStyle; AIcon: TFlatIcon): TFlatButton;
@@ -63,6 +64,7 @@ type
     procedure ListSortRequest(Column: TFileColumn);
     procedure ListContextMenu(Entry: TFileEntry; ScreenX, ScreenY: Integer);
     procedure ListTreeRequest;
+    procedure ListPropertiesRequest;
     procedure MenuChosen(Command: Integer);
     procedure ShowPlacesMenu;
     procedure ShowSelectionMenu(Entry: TFileEntry; ScreenX, ScreenY: Integer);
@@ -108,6 +110,7 @@ type
     property OnActivateEntry: TFilePaneEntryEvent read FOnActivateEntry write FOnActivateEntry;
     property OnSelectionChanged: TFilePaneNotifyEvent read FOnSelectionChanged write FOnSelectionChanged;
     property OnTreeRequest: TFilePaneNotifyEvent read FOnTreeRequest write FOnTreeRequest;
+    property OnPropertiesRequest: TFilePaneNotifyEvent read FOnPropertiesRequest write FOnPropertiesRequest;
   end;
 
 implementation
@@ -275,6 +278,7 @@ begin
   FList.OnSortRequest := @ListSortRequest;
   FList.OnContextMenu := @ListContextMenu;
   FList.OnTreeRequest := @ListTreeRequest;
+  FList.OnPropertiesRequest := @ListPropertiesRequest;
   FList.EmptyTitle := 'This folder is empty';
   FList.EmptyDetail := '';
 end;
@@ -751,6 +755,12 @@ begin
     FOnTreeRequest(Self);
 end;
 
+procedure TFilePane.ListPropertiesRequest;
+begin
+  if Assigned(FOnPropertiesRequest) then
+    FOnPropertiesRequest(Self);
+end;
+
 procedure TFilePane.ShowSelectionMenu(Entry: TFileEntry; ScreenX, ScreenY: Integer);
 begin
   FMenuMode := 2;
@@ -763,6 +773,7 @@ begin
   FMenu.AddItem('Reverse selection', 203);
   FMenu.AddSeparator;
   FMenu.AddItem('Tree', 204, 'Ctrl+T');
+  FMenu.AddItem('Properties', 205, 'Alt+Enter');
   FMenu.ShowAt(ScreenX, ScreenY);
 end;
 
@@ -802,6 +813,7 @@ begin
       202: FList.UnselectAllVisible;
       203: FList.ReverseSelection;
       204: ListTreeRequest;
+      205: ListPropertiesRequest;
     end;
     Exit;
   end;

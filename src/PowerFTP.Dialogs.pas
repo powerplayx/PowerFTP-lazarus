@@ -14,12 +14,13 @@ function InputDialog(const ATitle, APrompt, AInitialValue, AConfirmText: string;
   out AValue: string; APassword: Boolean = False): Boolean;
 function PermissionDialog(const ATitle, APrompt, AInitialMode: string;
   ACanRecurse: Boolean; out AMode: string; out ARecursive: Boolean): Boolean;
+function PropertiesDialog(const ASubtitle: string; ALines: TStrings): Boolean;
 function ExportOptionsDialog(out AIncludePasswords: Boolean): Boolean;
 
 implementation
 
 uses
-  Types, Graphics, Controls, StdCtrls, LCLType, ExtCtrls, Math,
+  Types, Graphics, Controls, StdCtrls, LCLType, ExtCtrls, Math, Clipbrd,
   PowerFTP.Theme, PowerFTP.Controls, PowerFTP.Types;
 
 type
@@ -76,6 +77,20 @@ type
     procedure KeyDown(var Key: Word; Shift: TShiftState); override;
   public
     constructor Create(AOwner: TComponent; const ATitle, APrompt, AInitialMode: string; ACanRecurse: Boolean);
+  end;
+
+  TPropertiesForm = class(TForm)
+  private
+    FTitleLabel, FSubtitleLabel: TLabel;
+    FCard: TCard;
+    FMemo: TMemo;
+    FCloseBtn, FCopyBtn: TFlatButton;
+    procedure CloseClicked(Sender: TObject);
+    procedure CopyClicked(Sender: TObject);
+  protected
+    procedure KeyDown(var Key: Word; Shift: TShiftState); override;
+  public
+    constructor Create(AOwner: TComponent; const ASubtitle: string; ALines: TStrings);
   end;
 
   TExportOptionsForm = class(TForm)
@@ -462,6 +477,103 @@ begin
   end;
 end;
 
+{ TPropertiesForm }
+
+constructor TPropertiesForm.Create(AOwner: TComponent; const ASubtitle: string;
+  ALines: TStrings);
+var
+  P: TThemePalette;
+begin
+  inherited CreateNew(AOwner);
+  P := Palette;
+  BorderStyle := bsDialog;
+  BorderIcons := [biSystemMenu];
+  Caption := 'Properties';
+  Color := P.Back;
+  Position := poOwnerFormCenter;
+  ShowInTaskBar := stNever;
+  KeyPreview := True;
+  Font.Name := UiFontName;
+  Font.Size := Round(10 * GuiScale);
+  ClientWidth := Px(560);
+  ClientHeight := Px(420);
+
+  FTitleLabel := TLabel.Create(Self);
+  FTitleLabel.Parent := Self;
+  FTitleLabel.Caption := 'Properties';
+  StyleLabel(FTitleLabel, 16, True, P.Text, Px(504));
+  FTitleLabel.SetBounds(Px(28), Px(22), Px(504), Px(32));
+
+  FSubtitleLabel := TLabel.Create(Self);
+  FSubtitleLabel.Parent := Self;
+  FSubtitleLabel.Caption := ASubtitle;
+  StyleLabel(FSubtitleLabel, 10, False, P.TextMuted, Px(504));
+  FSubtitleLabel.SetBounds(Px(28), Px(56), Px(504), Px(22));
+
+  FCard := TCard.Create(Self);
+  FCard.Parent := Self;
+  FCard.CardColor := P.Surface;
+  FCard.BorderColor := P.Border;
+  FCard.CornerRadius := Px(10);
+  FCard.SetBounds(Px(22), Px(88), Px(516), Px(260));
+
+  FMemo := TMemo.Create(Self);
+  FMemo.Parent := FCard;
+  FMemo.BorderStyle := bsNone;
+  FMemo.ReadOnly := True;
+  FMemo.WordWrap := True;
+  FMemo.ScrollBars := ssAutoVertical;
+  FMemo.Color := P.Surface;
+  FMemo.Font.Name := UiFontName;
+  FMemo.Font.Size := Round(10 * GuiScale);
+  FMemo.Font.Color := P.Text;
+  FMemo.SetBounds(Px(16), Px(14), Px(484), Px(232));
+  if ALines <> nil then
+    FMemo.Lines.Assign(ALines);
+  FMemo.SelStart := 0;
+
+  FCloseBtn := TFlatButton.Create(Self);
+  FCloseBtn.Parent := Self;
+  FCloseBtn.Caption := 'Close';
+  FCloseBtn.ButtonStyle := fbsPrimary;
+  FCloseBtn.OnClick := @CloseClicked;
+  FCloseBtn.SetBounds(ClientWidth - Px(28) - Px(104),
+    ClientHeight - Px(22) - Px(38), Px(104), Px(38));
+
+  FCopyBtn := TFlatButton.Create(Self);
+  FCopyBtn.Parent := Self;
+  FCopyBtn.Caption := 'Copy';
+  FCopyBtn.ButtonStyle := fbsSecondary;
+  FCopyBtn.OnClick := @CopyClicked;
+  FCopyBtn.SetBounds(FCloseBtn.Left - Px(12) - Px(96),
+    ClientHeight - Px(22) - Px(38), Px(96), Px(38));
+
+  ActiveControl := FMemo;
+end;
+
+procedure TPropertiesForm.CloseClicked(Sender: TObject);
+begin
+  ModalResult := mrOk;
+end;
+
+procedure TPropertiesForm.CopyClicked(Sender: TObject);
+begin
+  try
+    Clipboard.AsText := FMemo.Lines.Text;
+  except
+  end;
+end;
+
+procedure TPropertiesForm.KeyDown(var Key: Word; Shift: TShiftState);
+begin
+  inherited KeyDown(Key, Shift);
+  if Key = VK_ESCAPE then
+  begin
+    Key := 0;
+    ModalResult := mrCancel;
+  end;
+end;
+
 { TExportOptionsForm }
 
 constructor TExportOptionsForm.Create(AOwner: TComponent);
@@ -604,6 +716,18 @@ begin
     Result := F.ShowModal = mrOk;
     if Result then
       AIncludePasswords := F.FToggle.Checked;
+  finally
+    F.Free;
+  end;
+end;
+
+function PropertiesDialog(const ASubtitle: string; ALines: TStrings): Boolean;
+var
+  F: TPropertiesForm;
+begin
+  F := TPropertiesForm.Create(DialogOwner, ASubtitle, ALines);
+  try
+    Result := F.ShowModal = mrOk;
   finally
     F.Free;
   end;
