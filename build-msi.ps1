@@ -8,7 +8,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$version = '0.9.3.11'
+# Product version scheme: 0.93 + build/100. Build 11 is 0.93 + 0.11 = 1.04.
+$baseVersion = [decimal]0.93
+$buildNumber = 11
+$version = ($baseVersion + [decimal]$buildNumber / 100).ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture)
 $msi = Join-Path $root "dist\PowerFTP-$version-win64.msi"
 $wxs = Join-Path $root 'installer\PowerFTP.wxs'
 $buildDir = Join-Path $root 'build\installer'

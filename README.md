@@ -1,6 +1,6 @@
 # PowerFTP (Lazarus / Free Pascal)
 
-A native Lazarus implementation of the PowerFTP 0.9.3 dual-pane FTP/FTPS client.
+A native Lazarus implementation of the PowerFTP dual-pane FTP/FTPS client (feature baseline v0.9.3).
 It is an independent reimplementation: the original C#/.NET WinForms source was used for
 behavior and screenshots, but none of its source is part of this project.
 
@@ -105,9 +105,10 @@ override either. To package an existing `dist\PowerFTP.exe` without recompiling:
 build-msi.bat -SkipBuild -WixDir "C:\Program Files (x86)\WiX Toolset v3.14\bin"
 ```
 
-The result is `dist\PowerFTP-0.9.3.11-win64.msi`. Installation requires elevation. The product
-version remains v0.9.3; 0.9.3.11 is the installer/build revision. Neither the executable nor the
-MSI is code-signed, so sign both with your own certificate before public distribution.
+The result is `dist\PowerFTP-1.04-win64.msi`. Installation requires elevation. This build reports
+version 1.04 (0.93 + build 11/100). The upstream feature baseline remains v0.9.3. Neither the
+executable nor the MSI is code-signed, so sign both with your own certificate before public
+distribution.
 
 ### Run from source / development build
 
