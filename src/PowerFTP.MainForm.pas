@@ -47,13 +47,17 @@ type
     FStatusLabel: TLabel;
     FProgress: TMiniProgress;
     FQueueBtn, FCancelBtn: TFlatButton;
+    FWaitCard: TCard;
+    FWaitTitle, FWaitMessage: TLabel;
     procedure BuildHeader;
     procedure BuildPanes;
     procedure BuildRail;
     procedure BuildFooter;
     procedure BuildMenus;
+    procedure BuildWaitCard;
     procedure ApplyTheme;
     procedure LayoutAll;
+    procedure LayoutWaitCard;
     procedure LayoutHeader;
     procedure LayoutBody;
     procedure LayoutFooter;
@@ -66,6 +70,8 @@ type
     procedure RefreshStatusLabel;
     procedure BeginOperation(const AMessage: string);
     procedure EndOperation;
+    procedure LockUiForOperation;
+    procedure UnlockUiAfterOperation;
     procedure StartDeleteWorker(AWorker: TThread; const AMessage: string);
     procedure CheckDeleteFinished;
     procedure UpdateQueueDisplay;
@@ -360,6 +366,7 @@ begin
   BuildRail;
   BuildFooter;
   BuildMenus;
+  BuildWaitCard;
   ApplyTheme;
 
   FHiddenToggle.Checked := FSettings.ShowHiddenFiles;
@@ -621,6 +628,44 @@ begin
   FPanesMenu.OnChoose := @PanesMenuChosen;
 end;
 
+procedure TPowerFTPMainForm.BuildWaitCard;
+var
+  P: TThemePalette;
+begin
+  P := Palette;
+  FWaitCard := TCard.Create(Self);
+  FWaitCard.Parent := Self;
+  FWaitCard.CardColor := P.Surface2;
+  FWaitCard.BorderColor := P.Border;
+  FWaitCard.CornerRadius := Px(12);
+  FWaitCard.Visible := False;
+
+  FWaitTitle := TLabel.Create(Self);
+  FWaitTitle.Parent := FWaitCard;
+  FWaitTitle.ParentFont := False;
+  FWaitTitle.AutoSize := False;
+  FWaitTitle.Transparent := False;
+  FWaitTitle.Alignment := taCenter;
+  FWaitTitle.Caption := 'Please wait';
+  FWaitTitle.Color := P.Surface2;
+  FWaitTitle.Font.Name := UiFontName;
+  FWaitTitle.Font.Size := Round(13 * GuiScale);
+  FWaitTitle.Font.Bold := True;
+  FWaitTitle.Font.Color := P.Text;
+
+  FWaitMessage := TLabel.Create(Self);
+  FWaitMessage.Parent := FWaitCard;
+  FWaitMessage.ParentFont := False;
+  FWaitMessage.AutoSize := False;
+  FWaitMessage.Transparent := False;
+  FWaitMessage.WordWrap := True;
+  FWaitMessage.Alignment := taCenter;
+  FWaitMessage.Color := P.Surface2;
+  FWaitMessage.Font.Name := UiFontName;
+  FWaitMessage.Font.Size := Round(10.5 * GuiScale);
+  FWaitMessage.Font.Color := P.TextMuted;
+end;
+
 procedure TPowerFTPMainForm.ApplyTheme;
 var
   P: TThemePalette;
@@ -656,6 +701,27 @@ begin
     FStatusLabel.Font.Name := UiFontName;
     FStatusLabel.Font.Size := Round(9.5 * GuiScale);
     FStatusLabel.Font.Color := StatusToneColor(FBaseStatusTone);
+  end;
+  if FWaitCard <> nil then
+  begin
+    FWaitCard.CardColor := P.Surface2;
+    FWaitCard.BorderColor := P.Border;
+    FWaitCard.Invalidate;
+  end;
+  if FWaitTitle <> nil then
+  begin
+    FWaitTitle.Color := P.Surface2;
+    FWaitTitle.Font.Name := UiFontName;
+    FWaitTitle.Font.Size := Round(13 * GuiScale);
+    FWaitTitle.Font.Bold := True;
+    FWaitTitle.Font.Color := P.Text;
+  end;
+  if FWaitMessage <> nil then
+  begin
+    FWaitMessage.Color := P.Surface2;
+    FWaitMessage.Font.Name := UiFontName;
+    FWaitMessage.Font.Size := Round(10.5 * GuiScale);
+    FWaitMessage.Font.Color := P.TextMuted;
   end;
   if FProgress <> nil then FProgress.ApplyTheme;
   if FLogo <> nil then FLogo.ApplyTheme;
@@ -871,7 +937,28 @@ begin
   LayoutHeader;
   LayoutFooter;
   LayoutBody;
+  LayoutWaitCard;
   UpdateActionState;
+end;
+
+procedure TPowerFTPMainForm.LayoutWaitCard;
+var
+  Pad, W, H: Integer;
+begin
+  if FWaitCard = nil then
+    Exit;
+  Pad := Px(16);
+  W := Px(400);
+  H := Px(132);
+  if W > ClientWidth - Pad * 2 then
+    W := Max(Px(240), ClientWidth - Pad * 2);
+  if H > ClientHeight - Pad * 2 then
+    H := Max(Px(90), ClientHeight - Pad * 2);
+  FWaitCard.SetBounds((ClientWidth - W) div 2, (ClientHeight - H) div 2, W, H);
+  if FWaitTitle <> nil then
+    FWaitTitle.SetBounds(Px(18), Px(18), W - Px(36), Px(28));
+  if FWaitMessage <> nil then
+    FWaitMessage.SetBounds(Px(18), Px(54), W - Px(36), H - Px(64));
 end;
 
 function TPowerFTPMainForm.StatusToneColor(ATone: TStatusTone): TColor;
@@ -991,7 +1078,15 @@ begin
     FStatusLabel.Font.Color := StatusToneColor(stBusy);
     FStatusLabel.Repaint;
   end;
-  Enabled := False;
+  if FWaitMessage <> nil then
+    FWaitMessage.Caption := AMessage;
+  if FWaitCard <> nil then
+  begin
+    LayoutWaitCard;
+    FWaitCard.Visible := True;
+    FWaitCard.BringToFront;
+  end;
+  LockUiForOperation;
   Screen.Cursor := crHourGlass;
   Application.ProcessMessages;
 end;
@@ -1001,10 +1096,49 @@ begin
   if not FOperationBusy then
     Exit;
   FOperationBusy := False;
-  Enabled := True;
+  if FWaitCard <> nil then
+    FWaitCard.Visible := False;
+  UnlockUiAfterOperation;
   Screen.Cursor := crDefault;
   if FStatusLabel <> nil then
     FStatusLabel.Repaint;
+end;
+
+procedure TPowerFTPMainForm.LockUiForOperation;
+begin
+  AllowDropFiles := False;
+  if FSiteBtn <> nil then FSiteBtn.Enabled := False;
+  if FConnectBtn <> nil then FConnectBtn.Enabled := False;
+  if FSitesBtn <> nil then FSitesBtn.Enabled := False;
+  if FExportBtn <> nil then FExportBtn.Enabled := False;
+  if FHiddenToggle <> nil then FHiddenToggle.Enabled := False;
+  if FPanesBtn <> nil then FPanesBtn.Enabled := False;
+  if FThemeSeg <> nil then FThemeSeg.Enabled := False;
+  if FSettingsBtn <> nil then FSettingsBtn.Enabled := False;
+  if FUploadBtn <> nil then FUploadBtn.Enabled := False;
+  if FServeBtn <> nil then FServeBtn.Enabled := False;
+  if FDownloadBtn <> nil then FDownloadBtn.Enabled := False;
+  if FQueueBtn <> nil then FQueueBtn.Enabled := False;
+  if FCancelBtn <> nil then FCancelBtn.Enabled := False;
+  if FLocalPane <> nil then FLocalPane.Enabled := False;
+  if FRemotePane <> nil then FRemotePane.Enabled := False;
+end;
+
+procedure TPowerFTPMainForm.UnlockUiAfterOperation;
+begin
+  AllowDropFiles := True;
+  if FConnectBtn <> nil then FConnectBtn.Enabled := True;
+  if FSitesBtn <> nil then FSitesBtn.Enabled := True;
+  if FExportBtn <> nil then FExportBtn.Enabled := True;
+  if FHiddenToggle <> nil then FHiddenToggle.Enabled := True;
+  if FPanesBtn <> nil then FPanesBtn.Enabled := True;
+  if FThemeSeg <> nil then FThemeSeg.Enabled := True;
+  if FSettingsBtn <> nil then FSettingsBtn.Enabled := True;
+  if FLocalPane <> nil then FLocalPane.Enabled := True;
+  if FRemotePane <> nil then FRemotePane.Enabled := True;
+  UpdateServerState;
+  UpdateHeader;
+  UpdateActionState;
 end;
 
 procedure TPowerFTPMainForm.StartDeleteWorker(AWorker: TThread; const AMessage: string);

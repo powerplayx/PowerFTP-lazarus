@@ -36,6 +36,11 @@ type
     constructor Create(AOwner: TComponent; AKind: TDialogKind; const ATitle, AMessage, AConfirmText: string; ADanger: Boolean);
   end;
 
+  TMeasureLabel = class(TLabel)
+  public
+    function RequiredHeight(AMaxWidth: Integer): Integer;
+  end;
+
   TInputForm = class(TForm)
   private
     FTitleLabel, FPromptLabel: TLabel;
@@ -84,6 +89,13 @@ begin
   ALabel.Width := AWidth;
 end;
 
+function TMeasureLabel.RequiredHeight(AMaxWidth: Integer): Integer;
+var
+  NeededWidth: Integer;
+begin
+  CalculateSize(AMaxWidth, NeededWidth, Result);
+end;
+
 function CenterForm(AForm: TForm; AWidth, AHeight: Integer): Boolean;
 begin
   AForm.ClientWidth := AWidth;
@@ -99,6 +111,7 @@ constructor TMessageForm.Create(AOwner: TComponent; AKind: TDialogKind; const AT
 var
   P: TThemePalette;
   ConfirmText: string;
+  MessageHeight, MaxMessageHeight, ButtonTop: Integer;
 begin
   inherited CreateNew(AOwner);
   P := Palette;
@@ -119,7 +132,7 @@ begin
   FTitleLabel.Caption := ATitle;
   StyleLabel(FTitleLabel, 16, True, P.Text, Px(420));
   FTitleLabel.SetBounds(Px(28), Px(22), Px(424), Px(32));
-  FMessageLabel := TLabel.Create(Self);
+  FMessageLabel := TMeasureLabel.Create(Self);
   FMessageLabel.Parent := Self;
   FMessageLabel.Caption := AMessage;
   StyleLabel(FMessageLabel, 10, False, P.Text, Px(424));
@@ -158,12 +171,16 @@ begin
   FOkBtn.Height := Px(38);
   FOkBtn.OnClick := @OKClicked;
   FOkBtn.SetBounds(Px(350), Px(188), Px(104), Px(38));
-  if AKind <> dkConfirm then
-  begin
-    FCancelBtn.Visible := False;
-    FOkBtn.SetBounds(Px(350), Px(188), Px(104), Px(38));
-  end;
-  CenterForm(Self, Px(480), Px(238));
+  MessageHeight := Max(Px(112),
+    TMeasureLabel(FMessageLabel).RequiredHeight(Px(424)) + Px(6));
+  MaxMessageHeight := Max(Px(112), Screen.WorkAreaHeight - Px(200));
+  if MessageHeight > MaxMessageHeight then
+    MessageHeight := MaxMessageHeight;
+  FMessageLabel.SetBounds(Px(28), Px(62), Px(424), MessageHeight);
+  ButtonTop := Px(62) + MessageHeight + Px(14);
+  FCancelBtn.SetBounds(Px(238), ButtonTop, Px(104), Px(38));
+  FOkBtn.SetBounds(Px(350), ButtonTop, Px(104), Px(38));
+  CenterForm(Self, Px(480), ButtonTop + Px(38) + Px(12));
 end;
 
 procedure TMessageForm.OKClicked(Sender: TObject);
