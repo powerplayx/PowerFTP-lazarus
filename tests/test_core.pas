@@ -153,6 +153,25 @@ begin
   CheckEqualText('644', UnixPermissionToModeText('', False), 'file mode fallback');
 end;
 
+procedure TestNameFilter;
+begin
+  Check(MatchesNameFilter('report', 'Report-2026.pdf'), 'plain name filter is a case-insensitive substring');
+  Check(not MatchesNameFilter('report', 'other.pdf'), 'plain name filter rejects non-matches');
+  Check(MatchesNameFilter('*.txt', 'notes.txt'), 'wildcard extension match');
+  Check(MatchesNameFilter('*.txt', 'NOTES.TXT'), 'wildcard extension is case-insensitive');
+  Check(not MatchesNameFilter('*.txt', 'notes.txt.bak'), 'wildcard extension requires the end');
+  Check(MatchesNameFilter('file?.txt', 'file1.txt'), 'single-character wildcard');
+  Check(not MatchesNameFilter('file?.txt', 'file12.txt'), 'single-character wildcard rejects extra characters');
+  Check(MatchesNameFilter('a*b', 'ab'), 'star matches zero characters');
+  Check(MatchesNameFilter('a*b', 'a-middle-b'), 'star matches many characters');
+  Check(not MatchesNameFilter('a*b', 'ac'), 'wildcard rejects non-matches');
+  Check(MatchesNameFilter('*.*', 'README'), 'star-dot-star matches extensionless names');
+  Check(MatchesNameFilter('*.*', 'folder'), 'star-dot-star matches folders');
+  Check(MatchesNameFilter('*.*', 'file.txt'), 'star-dot-star matches files');
+  Check(MatchesNameFilter('*', 'anything'), 'star matches everything');
+  Check(MatchesNameFilter('', 'anything'), 'empty filter matches everything');
+end;
+
 procedure TestReceiverLink;
 var
   Invite: TReceiverInvite;
@@ -354,6 +373,7 @@ begin
   try
     TestRemoteParentPaths;
     TestUnixModes;
+    TestNameFilter;
     TestListing;
     TestReceiverLink;
     TestCrypto;

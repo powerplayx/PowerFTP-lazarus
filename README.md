@@ -40,8 +40,10 @@ Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
   and folders. When folders are selected, an option also updates every file and folder inside
   them. Uses `SITE CHMOD`; the built-in server supports it on Unix.
 - **Name filter** in each pane, with matched/total counts and actions restricted to visible rows.
-  Sorting, resizable columns, a pinned checkbox column, an extension column, remote permission and
-  owner columns, and horizontal/vertical scrolling are implemented in the custom file grid.
+  `*` and `?` wildcards are supported (e.g. `*.txt`; `*.*` matches every name). After filtering,
+  Ctrl+A or the right-click menu's Select all matching checks the visible matches. Sorting,
+  resizable columns, a pinned checkbox column, an extension column, remote permission and owner
+  columns, and horizontal/vertical scrolling are implemented in the custom file grid.
 - **Selection** by checkbox or highlighted row, with Select all, Unselect, Reverse selection and a
   lazy local/remote folder Tree in the right-click/long-press menu (Ctrl+A, Ctrl+U, Ctrl+T).
 - **Drag and drop from the desktop** — drop files/folders on the remote pane to upload or on the
@@ -108,8 +110,8 @@ override either. To package an existing `dist\PowerFTP.exe` without recompiling:
 build-msi.bat -SkipBuild -WixDir "C:\Program Files (x86)\WiX Toolset v3.14\bin"
 ```
 
-The result is `dist\PowerFTP-1.05-win64.msi`. Installation requires elevation. This build reports
-version 1.05 (0.93 + build 12/100). The upstream feature baseline remains v0.9.3. Neither the
+The result is `dist\PowerFTP-1.06-win64.msi`. Installation requires elevation. This build reports
+version 1.06 (0.93 + build 13/100). The upstream feature baseline remains v0.9.3. Neither the
 executable nor the MSI is code-signed, so sign both with your own certificate before public
 distribution.
 

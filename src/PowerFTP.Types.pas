@@ -8,7 +8,7 @@ uses
   SysUtils, Classes, DateUtils;
 
 const
-  PowerFTPVersion = '1.05';
+  PowerFTPVersion = '1.06';
   PowerFTPAppName = 'PowerFTP';
 
   PaneLocal = 'local';
@@ -129,6 +129,7 @@ function CombineRemoteDirectory(const Directory, Name: string): string;
 function ParentRemoteDirectory(const Directory: string): string;
 function TryParseUnixMode(const Value: string; out Mode: LongInt): Boolean;
 function UnixPermissionToModeText(const Permission: string; IsDirectory: Boolean): string;
+function MatchesNameFilter(const Filter, Name: string): Boolean;
 
 function FileSizeText(Size: Int64): string;
 function ModTimeText(Value: TDateTime): string;
@@ -645,6 +646,57 @@ begin
   end;
   if Special > 0 then
     Result := IntToStr(Special) + Result;
+end;
+
+function WildcardMatch(const Pattern, Text: string): Boolean;
+var
+  P, T, StarP, StarT: Integer;
+begin
+  P := 1;
+  T := 1;
+  StarP := 0;
+  StarT := 0;
+  while T <= Length(Text) do
+  begin
+    if (P <= Length(Pattern)) and
+       ((Pattern[P] = '?') or (Pattern[P] = Text[T])) then
+    begin
+      Inc(P);
+      Inc(T);
+    end
+    else if (P <= Length(Pattern)) and (Pattern[P] = '*') then
+    begin
+      StarP := P;
+      StarT := T;
+      Inc(P);
+    end
+    else if StarP > 0 then
+    begin
+      P := StarP + 1;
+      Inc(StarT);
+      T := StarT;
+    end
+    else
+      Exit(False);
+  end;
+  while (P <= Length(Pattern)) and (Pattern[P] = '*') do
+    Inc(P);
+  Result := P > Length(Pattern);
+end;
+
+function MatchesNameFilter(const Filter, Name: string): Boolean;
+var
+  F, N: string;
+begin
+  F := LowerCase(Trim(Filter));
+  if F = '' then
+    Exit(True);
+  N := LowerCase(Name);
+  if (Pos('*', F) = 0) and (Pos('?', F) = 0) then
+    Exit(Pos(F, N) > 0);
+  if F = '*.*' then
+    Exit(True);
+  Result := WildcardMatch(F, N);
 end;
 
 function FileSizeText(Size: Int64): string;

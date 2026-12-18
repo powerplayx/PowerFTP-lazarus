@@ -237,7 +237,7 @@ begin
   FFilterEdit := TThemedEdit.Create(Self);
   FFilterEdit.Parent := Self;
   FFilterEdit.Height := Px(34);
-  FFilterEdit.Placeholder := 'Filter by name';
+  FFilterEdit.Placeholder := 'Filter by name or wildcard';
   FFilterEdit.OnChange := @FilterChanged;
 
   FNewBtn := NewButton('New folder', fbsGhost, fiFolderPlus);
@@ -380,16 +380,10 @@ begin
 end;
 
 function TFilePane.EntryMatches(E: TFileEntry): Boolean;
-var
-  LName, Filter: string;
 begin
   if (not FShowHidden) and E.IsHidden then
     Exit(False);
-  Filter := LowerCase(Trim(FFilterText));
-  if Filter = '' then
-    Exit(True);
-  LName := LowerCase(E.Name);
-  Result := Pos(Filter, LName) > 0;
+  Result := MatchesNameFilter(FFilterText, E.Name);
 end;
 
 function TFilePane.CompareEntries(A, B: TFileEntry): Integer;
@@ -761,7 +755,10 @@ procedure TFilePane.ShowSelectionMenu(Entry: TFileEntry; ScreenX, ScreenY: Integ
 begin
   FMenuMode := 2;
   FMenu.ClearItems;
-  FMenu.AddItem('Select all', 201, 'Ctrl+A');
+  if Trim(FFilterText) <> '' then
+    FMenu.AddItem('Select all matching', 201, 'Ctrl+A')
+  else
+    FMenu.AddItem('Select all', 201, 'Ctrl+A');
   FMenu.AddItem('Unselect', 202, 'Ctrl+U');
   FMenu.AddItem('Reverse selection', 203);
   FMenu.AddSeparator;
