@@ -49,7 +49,7 @@ Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
 - **Drag and drop from the desktop** — drop files/folders on the remote pane to upload or on the
   local pane to copy into the current folder, with overwrite confirmation.
 - **Blue, dark and light themes**, hidden-file display, app zoom (80/100/125/150%, applied after a
-  restart), and a 720×600 minimum window size.
+  restart), a 720×600 minimum window size, and the current app version in Settings.
 - **Export/import** of sites as portable JSON. Passwords are omitted by default and are written in
   plain text only when the caller explicitly opts in.
 
@@ -110,8 +110,8 @@ override either. To package an existing `dist\PowerFTP.exe` without recompiling:
 build-msi.bat -SkipBuild -WixDir "C:\Program Files (x86)\WiX Toolset v3.14\bin"
 ```
 
-The result is `dist\PowerFTP-1.06-win64.msi`. Installation requires elevation. This build reports
-version 1.06 (0.93 + build 13/100). The upstream feature baseline remains v0.9.3. Neither the
+The result is `dist\PowerFTP-1.07-win64.msi`. Installation requires elevation. This build reports
+version 1.07 (0.93 + build 14/100). The upstream feature baseline remains v0.9.3. Neither the
 executable nor the MSI is code-signed, so sign both with your own certificate before public
 distribution.
 

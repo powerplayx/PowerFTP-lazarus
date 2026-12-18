@@ -57,7 +57,7 @@ constructor TSettingsForm.Create(AOwner: TComponent; Settings: TAppSettings);
 var
   P: TThemePalette;
   Card: TCard;
-  Title, Subtitle, ThemeLabel, HiddenLabel, ZoomLabel, ZoomNote: TLabel;
+  Title, Subtitle, ThemeLabel, HiddenLabel, ZoomLabel, ZoomNote, VersionLabel: TLabel;
   ThemeSeg: TSegmentBar;
   ZoomSeg: TSegmentBar;
   Toggle: TToggleSwitch;
@@ -205,6 +205,17 @@ begin
   Done.ButtonStyle := fbsPrimary;
   Done.OnClick := @DoneClicked;
   Done.SetBounds(ClientWidth - Px(24) - Px(110), ClientHeight - Px(22) - Px(38), Px(110), Px(38));
+
+  VersionLabel := TLabel.Create(Self);
+  VersionLabel.Parent := Self;
+  VersionLabel.AutoSize := False;
+  VersionLabel.Transparent := False;
+  VersionLabel.Color := P.Back;
+  VersionLabel.Font.Name := UiFontName;
+  VersionLabel.Font.Size := Round(8.5 * GuiScale);
+  VersionLabel.Font.Color := P.TextMuted;
+  VersionLabel.Caption := 'App version ' + PowerFTPVersion;
+  VersionLabel.SetBounds(Px(26), ClientHeight - Px(51), Px(300), Px(22));
 
   FThemeSeg := ThemeSeg;
   FZoomSeg := ZoomSeg;
