@@ -106,6 +106,22 @@ begin
           ClearEntries(Entries);
           Check(Client.ListDirectory('/incoming', Entries, Err), TlsTag + ' list incoming: ' + Err);
           Check(Entries.Count = 1, TlsTag + ' uploaded file is listed');
+          Check(not Client.SetPermissions('/incoming/upload.bin', '789', Err),
+            TlsTag + ' reject invalid permission mode');
+          {$IFDEF UNIX}
+          Check(Client.SetPermissions('/incoming/upload.bin', '640', Err),
+            TlsTag + ' set file permissions: ' + Err);
+          ClearEntries(Entries);
+          Check(Client.ListDirectory('/incoming', Entries, Err), TlsTag + ' list after chmod: ' + Err);
+          Check(Entries.Count = 1, TlsTag + ' file is listed after chmod');
+          if Entries.Count = 1 then
+            Check(TFileEntry(Entries[0]).Permission = '-rw-r-----',
+              TlsTag + ' changed file permission is listed');
+          {$ELSE}
+          Check(not Client.SetPermissions('/incoming/upload.bin', '640', Err),
+            TlsTag + ' SITE CHMOD is rejected on Windows');
+          Check(Err <> '', TlsTag + ' SITE CHMOD error is reported');
+          {$ENDIF}
           Check(Client.DownloadFile('/incoming/upload.bin', WorkDir + '/download-' + TlsTag + '.bin',
             nil, nil, Err), TlsTag + ' download: ' + Err);
           Check(ReadFile(WorkDir + '/download-' + TlsTag + '.bin') = 'server-client-test-' + TlsTag,

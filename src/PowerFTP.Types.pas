@@ -8,7 +8,7 @@ uses
   SysUtils, Classes, DateUtils;
 
 const
-  PowerFTPVersion = '1.04';
+  PowerFTPVersion = '1.05';
   PowerFTPAppName = 'PowerFTP';
 
   PaneLocal = 'local';
@@ -127,6 +127,8 @@ function RemoteValidName(const Name: string): Boolean;
 function CombineRemotePath(const Directory, Name: string): string;
 function CombineRemoteDirectory(const Directory, Name: string): string;
 function ParentRemoteDirectory(const Directory: string): string;
+function TryParseUnixMode(const Value: string; out Mode: LongInt): Boolean;
+function UnixPermissionToModeText(const Permission: string; IsDirectory: Boolean): string;
 
 function FileSizeText(Size: Int64): string;
 function ModTimeText(Value: TDateTime): string;
@@ -584,6 +586,65 @@ begin
     Result := '/'
   else
     Result := Copy(S, 1, Slash);
+end;
+
+function TryParseUnixMode(const Value: string; out Mode: LongInt): Boolean;
+var
+  S: string;
+  I: Integer;
+  Digit: LongInt;
+begin
+  Result := False;
+  Mode := 0;
+  S := Trim(Value);
+  if (Length(S) < 3) or (Length(S) > 4) then
+    Exit;
+  Digit := 0;
+  for I := 1 to Length(S) do
+  begin
+    if (S[I] < '0') or (S[I] > '7') then
+      Exit;
+    Digit := Digit * 8 + (Ord(S[I]) - Ord('0'));
+  end;
+  Mode := Digit;
+  Result := True;
+end;
+
+function UnixPermissionToModeText(const Permission: string; IsDirectory: Boolean): string;
+var
+  P: string;
+  Group, Digit, Special: Integer;
+  XBit: Char;
+begin
+  P := Trim(Permission);
+  if Length(P) < 10 then
+  begin
+    if IsDirectory then
+      Exit('755');
+    Exit('644');
+  end;
+  Special := 0;
+  if P[4] in ['s', 'S'] then
+    Inc(Special, 4);
+  if P[7] in ['s', 'S'] then
+    Inc(Special, 2);
+  if P[10] in ['t', 'T'] then
+    Inc(Special, 1);
+  Result := '';
+  for Group := 0 to 2 do
+  begin
+    Digit := 0;
+    if P[2 + Group * 3] = 'r' then
+      Inc(Digit, 4);
+    if P[3 + Group * 3] = 'w' then
+      Inc(Digit, 2);
+    XBit := P[4 + Group * 3];
+    if XBit in ['x', 's', 't'] then
+      Inc(Digit, 1);
+    Result := Result + IntToStr(Digit);
+  end;
+  if Special > 0 then
+    Result := IntToStr(Special) + Result;
 end;
 
 function FileSizeText(Size: Int64): string;

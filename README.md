@@ -36,6 +36,9 @@ Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
   password.
 - **File management** — New folder, Rename and recursive Delete for both panes; local read-only
   failures are reported without stopping the rest.
+- **Remote permissions** — set an octal permission mode on checked or highlighted remote files
+  and folders. When folders are selected, an option also updates every file and folder inside
+  them. Uses `SITE CHMOD`; the built-in server supports it on Unix.
 - **Name filter** in each pane, with matched/total counts and actions restricted to visible rows.
   Sorting, resizable columns, a pinned checkbox column, an extension column, remote permission and
   owner columns, and horizontal/vertical scrolling are implemented in the custom file grid.
@@ -105,8 +108,8 @@ override either. To package an existing `dist\PowerFTP.exe` without recompiling:
 build-msi.bat -SkipBuild -WixDir "C:\Program Files (x86)\WiX Toolset v3.14\bin"
 ```
 
-The result is `dist\PowerFTP-1.04-win64.msi`. Installation requires elevation. This build reports
-version 1.04 (0.93 + build 11/100). The upstream feature baseline remains v0.9.3. Neither the
+The result is `dist\PowerFTP-1.05-win64.msi`. Installation requires elevation. This build reports
+version 1.05 (0.93 + build 12/100). The upstream feature baseline remains v0.9.3. Neither the
 executable nor the MSI is code-signed, so sign both with your own certificate before public
 distribution.
 

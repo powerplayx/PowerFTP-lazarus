@@ -62,6 +62,7 @@ type
     function HandleRnfr(const Arg: string): Boolean;
     function HandleRnto(const Arg: string): Boolean;
     function HandleAuthTls: Boolean;
+    function HandleSite(const Arg: string): Boolean;
     procedure HandleClient;
   protected
     procedure Execute; override;
@@ -1380,6 +1381,81 @@ begin
   Result := HandleCwd(ParentRemoteDirectory(FCwd));
 end;
 
+function TFTPServeClient.HandleSite(const Arg: string): Boolean;
+var
+  Rest, SubCmd, ModeText, PathArg, Virtual, Local: string;
+  P: Integer;
+  ModeValue: LongInt;
+begin
+  Result := False;
+  Rest := TrimLeft(Arg);
+  P := Pos(' ', Rest);
+  if P > 0 then
+  begin
+    SubCmd := UpperCase(Copy(Rest, 1, P - 1));
+    Rest := TrimLeft(Copy(Rest, P + 1, MaxInt));
+  end
+  else
+  begin
+    SubCmd := UpperCase(Rest);
+    Rest := '';
+  end;
+
+  if SubCmd <> 'CHMOD' then
+  begin
+    Reply(502, 'SITE command not supported.');
+    Exit;
+  end;
+
+  P := Pos(' ', Rest);
+  if P > 0 then
+  begin
+    ModeText := Copy(Rest, 1, P - 1);
+    PathArg := TrimLeft(Copy(Rest, P + 1, MaxInt));
+  end
+  else
+  begin
+    ModeText := Rest;
+    PathArg := '';
+  end;
+  if not TryParseUnixMode(ModeText, ModeValue) then
+  begin
+    Reply(501, 'Enter an octal mode such as 755.');
+    Exit;
+  end;
+  if PathArg = '' then
+  begin
+    Reply(501, 'A file or folder name is required.');
+    Exit;
+  end;
+  if not ResolveVirtual(PathArg, False, Virtual, Local) then
+  begin
+    Reply(550, 'File or folder not found.');
+    Exit;
+  end;
+  if ExcludeTrailingPathDelimiter(Local) = ExcludeTrailingPathDelimiter(FServer.RootPath) then
+  begin
+    Reply(550, 'The receive folder itself cannot be changed.');
+    Exit;
+  end;
+  if (not FileExists(Local)) and (not DirectoryExists(Local)) then
+  begin
+    Reply(550, 'File or folder not found.');
+    Exit;
+  end;
+  {$IFDEF UNIX}
+  if FpChmod(Local, ModeValue) = 0 then
+  begin
+    Reply(200, 'Permissions changed.');
+    Result := True;
+  end
+  else
+    Reply(550, 'Could not change permissions.');
+  {$ELSE}
+  Reply(502, 'SITE CHMOD is not supported on this server platform.');
+  {$ENDIF}
+end;
+
 function TFTPServeClient.HandleSize(const Arg: string): Boolean;
 var
   Virtual, Local: string;
@@ -1564,9 +1640,10 @@ begin
     begin
       if FUseTls then
         ReplyLines(211, ['Features:', ' UTF8', ' PASV', ' EPSV', ' MLSD', ' SIZE', ' MDTM',
-          ' AUTH TLS', ' PBSZ', ' PROT'])
+          ' AUTH TLS', ' PBSZ', ' PROT' {$IFDEF UNIX}, ' SITE CHMOD'{$ENDIF}])
       else
-        ReplyLines(211, ['Features:', ' UTF8', ' PASV', ' EPSV', ' MLSD', ' SIZE', ' MDTM']);
+        ReplyLines(211, ['Features:', ' UTF8', ' PASV', ' EPSV', ' MLSD', ' SIZE', ' MDTM'
+          {$IFDEF UNIX}, ' SITE CHMOD'{$ENDIF}]);
       Continue;
     end;
     if Cmd = 'SYST' then
@@ -1650,6 +1727,11 @@ begin
     if Cmd = 'PWD' then
     begin
       Reply(257, '"' + FCwd + '" is the current directory.');
+      Continue;
+    end;
+    if Cmd = 'SITE' then
+    begin
+      HandleSite(Arg);
       Continue;
     end;
     if Cmd = 'CWD' then

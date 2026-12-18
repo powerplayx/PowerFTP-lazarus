@@ -33,6 +33,7 @@ type
     FClosing: Boolean;
     FOperationBusy: Boolean;
     FDeleteThread: TThread;
+    FPermissionThread: TThread;
     FServerForm: TServerForm;
     FTimer: TTimer;
     FSiteMenu, FPanesMenu: TMenuPopup;
@@ -74,6 +75,8 @@ type
     procedure UnlockUiAfterOperation;
     procedure StartDeleteWorker(AWorker: TThread; const AMessage: string);
     procedure CheckDeleteFinished;
+    procedure StartPermissionWorker(AWorker: TThread; const AMessage: string);
+    procedure CheckPermissionsFinished;
     procedure UpdateQueueDisplay;
     function StatusToneColor(ATone: TStatusTone): TColor;
     function CurrentSite: TSiteProfile;
@@ -104,6 +107,7 @@ type
     procedure PaneNewFolder(Sender: TObject);
     procedure PaneRename(Sender: TObject);
     procedure PaneDelete(Sender: TObject);
+    procedure PanePermissions(Sender: TObject);
     procedure PaneActivate(Sender: TObject; Entry: TFileEntry);
     procedure PaneSelectionChanged(Sender: TObject);
     procedure PaneTreeRequest(Sender: TObject);
@@ -115,12 +119,14 @@ type
     procedure RemoteRename;
     procedure LocalDelete;
     procedure RemoteDelete;
+    procedure RemotePermissions;
     procedure LocalActivate(Entry: TFileEntry);
     procedure RemoteActivate(Entry: TFileEntry);
     procedure OpenLocalFile(const APath: string);
     function ValidateLocalName(const AName: string; out Error: string): Boolean;
     function ValidateRemoteName(const AName: string; out Error: string): Boolean;
     function FailureText(Errors: TStrings): string;
+    function PermissionFailureText(Errors: TStrings): string;
     function PaneAtClientPoint(const P: TPoint): TFilePane;
     procedure StartUpload;
     procedure StartDownload;
@@ -163,7 +169,7 @@ const
   CmdPaneRemote = 922;
 
 type
-  TRemoteDeleteTarget = class
+  TRemoteTarget = class
   public
     Path: string;
     IsDirectory: Boolean;
@@ -236,7 +242,7 @@ procedure TDeleteWorker.Execute;
 var
   Client: TFTPClient;
   I: Integer;
-  Target: TRemoteDeleteTarget;
+  Target: TRemoteTarget;
   Err: string;
   Ok: Boolean;
 begin
@@ -258,14 +264,14 @@ begin
       if not Client.Connect then
       begin
         for I := 0 to FRemoteTargets.Count - 1 do
-          FErrors.Add(TRemoteDeleteTarget(FRemoteTargets[I]).Path + '  -  ' +
+          FErrors.Add(TRemoteTarget(FRemoteTargets[I]).Path + '  -  ' +
             Trim(Client.LastError));
       end
       else
       begin
         for I := 0 to FRemoteTargets.Count - 1 do
         begin
-          Target := TRemoteDeleteTarget(FRemoteTargets[I]);
+          Target := TRemoteTarget(FRemoteTargets[I]);
           try
             Err := '';
             if Target.IsDirectory then
@@ -274,6 +280,150 @@ begin
               Ok := Client.RemoveFile(Target.Path, Err);
             if not Ok then
               FErrors.Add(Target.Path + '  -  ' + Trim(Err));
+          except
+            on E: Exception do
+              FErrors.Add(Target.Path + '  -  ' + E.Message);
+          end;
+        end;
+      end;
+    except
+      on E: Exception do
+        FErrors.Add(E.Message);
+    end;
+  finally
+    if Client <> nil then
+    begin
+      Client.Disconnect;
+      Client.Free;
+    end;
+  end;
+end;
+
+type
+  TPremissionWorker = class(TThread)
+  private
+    FSite: TSiteProfile;
+    FTargets: TList;
+    FMode: string;
+    FRecursive: Boolean;
+    FErrors: TStringList;
+    FChanged: Integer;
+    procedure ApplyOne(Client: TFTPClient; const Path: string);
+    procedure ApplyTree(Client: TFTPClient; const Path: string; Depth: Integer);
+  protected
+    procedure Execute; override;
+  public
+    constructor CreateRemote(const ASite: TSiteProfile; ATargets: TList;
+      const AMode: string; ARecursive: Boolean);
+    destructor Destroy; override;
+    function TakeErrors: TStringList;
+    property ChangedCount: Integer read FChanged;
+  end;
+
+constructor TPremissionWorker.CreateRemote(const ASite: TSiteProfile; ATargets: TList;
+  const AMode: string; ARecursive: Boolean);
+begin
+  inherited Create(True);
+  FreeOnTerminate := False;
+  FSite := ASite.Clone;
+  FTargets := ATargets;
+  FMode := AMode;
+  FRecursive := ARecursive;
+  FErrors := TStringList.Create;
+  FChanged := 0;
+end;
+
+destructor TPremissionWorker.Destroy;
+var
+  I: Integer;
+begin
+  FSite.Free;
+  if FTargets <> nil then
+  begin
+    for I := 0 to FTargets.Count - 1 do
+      TObject(FTargets[I]).Free;
+    FTargets.Free;
+  end;
+  FErrors.Free;
+  inherited Destroy;
+end;
+
+function TPremissionWorker.TakeErrors: TStringList;
+begin
+  Result := FErrors;
+  FErrors := nil;
+end;
+
+procedure TPremissionWorker.ApplyOne(Client: TFTPClient; const Path: string);
+var
+  Err: string;
+begin
+  if Client.SetPermissions(Path, FMode, Err) then
+    Inc(FChanged)
+  else
+    FErrors.Add(Path + '  -  ' + Trim(Err));
+end;
+
+procedure TPremissionWorker.ApplyTree(Client: TFTPClient; const Path: string; Depth: Integer);
+var
+  Entries: TList;
+  I: Integer;
+  Entry: TFileEntry;
+  Child, Err: string;
+begin
+  if Depth > 64 then
+  begin
+    FErrors.Add(Path + '  -  Folder nesting is too deep.');
+    Exit;
+  end;
+  Entries := TList.Create;
+  try
+    if Client.ListDirectory(Path, Entries, Err) then
+    begin
+      for I := 0 to Entries.Count - 1 do
+      begin
+        Entry := TFileEntry(Entries[I]);
+        if (Entry.Name = '') or (Entry.Name = '.') or (Entry.Name = '..') then
+          Continue;
+        Child := CombineRemotePath(Path, Entry.Name);
+        if Entry.IsDirectory then
+          ApplyTree(Client, Child, Depth + 1)
+        else
+          ApplyOne(Client, Child);
+      end;
+    end
+    else
+      FErrors.Add(Path + '  -  ' + Trim(Err));
+  finally
+    for I := 0 to Entries.Count - 1 do
+      TObject(Entries[I]).Free;
+    Entries.Free;
+  end;
+  ApplyOne(Client, Path);
+end;
+
+procedure TPremissionWorker.Execute;
+var
+  Client: TFTPClient;
+  I: Integer;
+  Target: TRemoteTarget;
+begin
+  Client := nil;
+  try
+    try
+      Client := TFTPClient.Create(FSite);
+      if not Client.Connect then
+        FErrors.Add('Could not connect to the server: ' + Trim(Client.LastError))
+      else
+      begin
+        for I := 0 to FTargets.Count - 1 do
+        begin
+          Target := TRemoteTarget(FTargets[I]);
+          try
+            if Target.IsDirectory and FRecursive then
+              ApplyTree(Client, Target.Path, 0)
+            else
+              ApplyOne(Client, Target.Path);
           except
             on E: Exception do
               FErrors.Add(Target.Path + '  -  ' + E.Message);
@@ -304,6 +454,7 @@ begin
   FClosing := False;
   FOperationBusy := False;
   FDeleteThread := nil;
+  FPermissionThread := nil;
   FStorage := TStorage.Create;
   LastErr := FStorage.LastError;
   HadSettings := FileExists(FStorage.SettingsFilePath);
@@ -414,6 +565,12 @@ begin
     FDeleteThread.WaitFor;
     FDeleteThread.Free;
     FDeleteThread := nil;
+  end;
+  if FPermissionThread <> nil then
+  begin
+    FPermissionThread.WaitFor;
+    FPermissionThread.Free;
+    FPermissionThread := nil;
   end;
   if FServerForm <> nil then
     FreeAndNil(FServerForm);
@@ -548,6 +705,7 @@ begin
   FRemotePane.OnNewFolderRequest := @PaneNewFolder;
   FRemotePane.OnRenameRequest := @PaneRename;
   FRemotePane.OnDeleteRequest := @PaneDelete;
+  FRemotePane.OnPermissionRequest := @PanePermissions;
   FRemotePane.OnActivateEntry := @PaneActivate;
   FRemotePane.OnSelectionChanged := @PaneSelectionChanged;
   FRemotePane.OnTreeRequest := @PaneTreeRequest;
@@ -1207,6 +1365,60 @@ begin
   end;
 end;
 
+procedure TPowerFTPMainForm.StartPermissionWorker(AWorker: TThread; const AMessage: string);
+begin
+  if AWorker = nil then
+    Exit;
+  BeginOperation(AMessage);
+  FPermissionThread := AWorker;
+  try
+    AWorker.Start;
+  except
+    FPermissionThread := nil;
+    AWorker.Free;
+    EndOperation;
+    raise;
+  end;
+end;
+
+procedure TPowerFTPMainForm.CheckPermissionsFinished;
+var
+  Worker: TPremissionWorker;
+  Errors: TStringList;
+  ChangedCount: Integer;
+begin
+  if FPermissionThread = nil then
+    Exit;
+  Worker := TPremissionWorker(FPermissionThread);
+  if not Worker.Finished then
+    Exit;
+  FPermissionThread := nil;
+  Worker.WaitFor;
+  ChangedCount := Worker.ChangedCount;
+  Errors := Worker.TakeErrors;
+  Worker.Free;
+  EndOperation;
+  try
+    if FConnected and (FRemoteClient <> nil) then
+      LoadRemote(FRemotePath, False, False);
+    if FRemotePane.Visible then
+      FRemotePane.FocusList;
+    if Errors.Count > 0 then
+    begin
+      ShowErrorDialog('Could not change every permission', PermissionFailureText(Errors));
+      SetStatus('Some permissions could not be changed.', stError);
+    end
+    else if ChangedCount = 1 then
+      SetStatus('Changed permissions on 1 remote item.', stSuccess)
+    else if ChangedCount > 1 then
+      SetStatus('Changed permissions on ' + IntToStr(ChangedCount) + ' remote items.', stSuccess)
+    else
+      SetStatus('No permissions were changed.', stNormal);
+  finally
+    Errors.Free;
+  end;
+end;
+
 procedure TPowerFTPMainForm.UpdateHeader;
 var
   Site: TSiteProfile;
@@ -1815,6 +2027,12 @@ begin
     RemoteDelete;
 end;
 
+procedure TPowerFTPMainForm.PanePermissions(Sender: TObject);
+begin
+  if not TFilePane(Sender).LocalMode then
+    RemotePermissions;
+end;
+
 procedure TPowerFTPMainForm.PaneActivate(Sender: TObject; Entry: TFileEntry);
 begin
   if Entry = nil then
@@ -2156,6 +2374,28 @@ begin
     'The rest of the selection was still processed. Close any program using the failed items or check their permissions, then try again.';
 end;
 
+function TPowerFTPMainForm.PermissionFailureText(Errors: TStrings): string;
+var
+  I, Shown: Integer;
+begin
+  if Errors.Count = 1 then
+    Result := '1 item could not be changed:'
+  else
+    Result := IntToStr(Errors.Count) + ' items could not be changed:';
+  Result := Result + LineEnding + LineEnding;
+  Shown := Min(8, Errors.Count);
+  for I := 0 to Shown - 1 do
+  begin
+    if I > 0 then
+      Result := Result + LineEnding;
+    Result := Result + Errors[I];
+  end;
+  if Errors.Count > Shown then
+    Result := Result + LineEnding + '... and ' + IntToStr(Errors.Count - Shown) + ' more.';
+  Result := Result + LineEnding + LineEnding +
+    'The rest of the selection was still processed. Check your permissions and whether the server supports SITE CHMOD, then try again.';
+end;
+
 procedure TPowerFTPMainForm.LocalDelete;
 var
   Entries: TList;
@@ -2203,7 +2443,7 @@ var
   Entries, Targets: TList;
   I: Integer;
   Entry: TFileEntry;
-  Target: TRemoteDeleteTarget;
+  Target: TRemoteTarget;
   MessageText: string;
   Worker: TDeleteWorker;
 begin
@@ -2231,7 +2471,7 @@ begin
     for I := 0 to Entries.Count - 1 do
     begin
       Entry := TFileEntry(Entries[I]);
-      Target := TRemoteDeleteTarget.Create;
+      Target := TRemoteTarget.Create;
       Target.IsDirectory := Entry.IsDirectory;
       if Entry.IsDirectory then
         Target.Path := CombineRemoteDirectory(FRemotePath, Entry.Name)
@@ -2246,6 +2486,84 @@ begin
     Worker := TDeleteWorker.CreateRemote(FConnectedSite, Targets);
     Targets := nil;
     StartDeleteWorker(Worker, MessageText);
+  finally
+    if Targets <> nil then
+    begin
+      for I := 0 to Targets.Count - 1 do
+        TObject(Targets[I]).Free;
+      Targets.Free;
+    end;
+    Entries.Free;
+  end;
+end;
+
+procedure TPowerFTPMainForm.RemotePermissions;
+var
+  Entries, Targets: TList;
+  I: Integer;
+  Entry: TFileEntry;
+  Target: TRemoteTarget;
+  Worker: TPremissionWorker;
+  ModeText, Prompt, WaitMessage: string;
+  ModeValue: LongInt;
+  Recursive, HasFolders: Boolean;
+begin
+  if not FConnected or (FRemoteClient = nil) or (FConnectedSite = nil) then
+  begin
+    SetStatus('Not connected.', stError);
+    Exit;
+  end;
+  Entries := TList.Create;
+  Targets := nil;
+  try
+    FRemotePane.GetActionEntries(Entries);
+    if Entries.Count = 0 then
+    begin
+      SetStatus('Check or highlight remote items to change permissions.', stNormal);
+      Exit;
+    end;
+    HasFolders := False;
+    for I := 0 to Entries.Count - 1 do
+      if TFileEntry(Entries[I]).IsDirectory then
+      begin
+        HasFolders := True;
+        Break;
+      end;
+    if Entries.Count = 1 then
+      Prompt := 'Set permissions for 1 selected remote item.'
+    else
+      Prompt := 'Set permissions for ' + IntToStr(Entries.Count) + ' selected remote items.';
+    Entry := TFileEntry(Entries[0]);
+    if not PermissionDialog('Remote permissions', Prompt,
+      UnixPermissionToModeText(Entry.Permission, Entry.IsDirectory),
+      HasFolders, ModeText, Recursive) then
+      Exit;
+    if not TryParseUnixMode(ModeText, ModeValue) then
+    begin
+      ShowErrorDialog('Permission mode', 'Enter a 3- or 4-digit octal mode, such as 755.');
+      Exit;
+    end;
+    Targets := TList.Create;
+    for I := 0 to Entries.Count - 1 do
+    begin
+      Entry := TFileEntry(Entries[I]);
+      Target := TRemoteTarget.Create;
+      Target.IsDirectory := Entry.IsDirectory;
+      if Entry.IsDirectory then
+        Target.Path := CombineRemoteDirectory(FRemotePath, Entry.Name)
+      else
+        Target.Path := CombineRemotePath(FRemotePath, Entry.Name);
+      Targets.Add(Target);
+    end;
+    if Recursive then
+      WaitMessage := 'Setting permissions (recursive)... Please wait.'
+    else if Entries.Count = 1 then
+      WaitMessage := 'Setting permissions on 1 remote item... Please wait.'
+    else
+      WaitMessage := 'Setting permissions on ' + IntToStr(Entries.Count) + ' remote items... Please wait.';
+    Worker := TPremissionWorker.CreateRemote(FConnectedSite, Targets, ModeText, Recursive);
+    Targets := nil;
+    StartPermissionWorker(Worker, WaitMessage);
   finally
     if Targets <> nil then
     begin
@@ -2768,7 +3086,10 @@ begin
     Exit;
   if FOperationBusy then
   begin
-    CheckDeleteFinished;
+    if FPermissionThread <> nil then
+      CheckPermissionsFinished
+    else
+      CheckDeleteFinished;
     Exit;
   end;
   UpdateQueueDisplay;
@@ -2787,8 +3108,10 @@ begin
   if FSettings.Maximized then
     WindowState := wsMaximized;
   LayoutAll;
-  if FLocalPane <> nil then
-    FLocalPane.FocusList;
+  if (FLocalPane <> nil) and FLocalPane.Visible then
+    FLocalPane.FocusList
+  else if (FRemotePane <> nil) and FRemotePane.Visible and FConnected then
+    FRemotePane.FocusList;
 end;
 
 procedure TPowerFTPMainForm.MainClose(Sender: TObject; var CloseAction: TCloseAction);

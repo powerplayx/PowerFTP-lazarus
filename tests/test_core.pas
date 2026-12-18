@@ -134,6 +134,25 @@ begin
   CheckEqualText('/', ParentRemoteDirectory('/Documents'), 'remote parent of folder without trailing slash');
 end;
 
+procedure TestUnixModes;
+var
+  Mode: LongInt;
+begin
+  Check(TryParseUnixMode('755', Mode), 'parse octal mode 755');
+  Check(Mode = 493, 'octal mode 755 value');
+  Check(TryParseUnixMode('4755', Mode), 'parse octal mode 4755');
+  Check(Mode = 2541, 'octal mode 4755 value');
+  Check(not TryParseUnixMode('78', Mode), 'reject short octal mode');
+  Check(not TryParseUnixMode('789', Mode), 'reject non-octal mode');
+  Check(not TryParseUnixMode('', Mode), 'reject empty octal mode');
+  CheckEqualText('755', UnixPermissionToModeText('drwxr-xr-x', True), 'symbolic folder mode');
+  CheckEqualText('644', UnixPermissionToModeText('-rw-r--r--', False), 'symbolic file mode');
+  CheckEqualText('700', UnixPermissionToModeText('drwx------', True), 'symbolic private folder mode');
+  CheckEqualText('4755', UnixPermissionToModeText('-rwsr-xr-x', False), 'symbolic setuid mode');
+  CheckEqualText('755', UnixPermissionToModeText('', True), 'folder mode fallback');
+  CheckEqualText('644', UnixPermissionToModeText('', False), 'file mode fallback');
+end;
+
 procedure TestReceiverLink;
 var
   Invite: TReceiverInvite;
@@ -334,6 +353,7 @@ begin
   ForceDirectories(WorkDir);
   try
     TestRemoteParentPaths;
+    TestUnixModes;
     TestListing;
     TestReceiverLink;
     TestCrypto;

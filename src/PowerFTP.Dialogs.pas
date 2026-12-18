@@ -12,13 +12,15 @@ procedure ShowErrorDialog(const ATitle, AMessage: string);
 procedure ShowInfoDialog(const ATitle, AMessage: string);
 function InputDialog(const ATitle, APrompt, AInitialValue, AConfirmText: string;
   out AValue: string; APassword: Boolean = False): Boolean;
+function PermissionDialog(const ATitle, APrompt, AInitialMode: string;
+  ACanRecurse: Boolean; out AMode: string; out ARecursive: Boolean): Boolean;
 function ExportOptionsDialog(out AIncludePasswords: Boolean): Boolean;
 
 implementation
 
 uses
   Types, Graphics, Controls, StdCtrls, LCLType, ExtCtrls, Math,
-  PowerFTP.Theme, PowerFTP.Controls;
+  PowerFTP.Theme, PowerFTP.Controls, PowerFTP.Types;
 
 type
   TDialogKind = (dkInfo, dkError, dkConfirm);
@@ -55,6 +57,25 @@ type
   public
     constructor Create(AOwner: TComponent; const ATitle, APrompt, AInitialValue, AConfirmText: string; APassword: Boolean);
     property Value: string read GetValue;
+  end;
+
+  TPermissionForm = class(TForm)
+  private
+    FTitleLabel, FPromptLabel, FModeLabel, FHintLabel: TLabel;
+    FModeEdit: TThemedEdit;
+    FToggle: TToggleSwitch;
+    FCancelBtn, FOkBtn: TFlatButton;
+    procedure OKClicked(Sender: TObject);
+    procedure CancelClicked(Sender: TObject);
+    procedure EditKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure ModeChanged(Sender: TObject);
+    procedure FormShown(Sender: TObject);
+    procedure ResetHint;
+    procedure TryAccept;
+  protected
+    procedure KeyDown(var Key: Word; Shift: TShiftState); override;
+  public
+    constructor Create(AOwner: TComponent; const ATitle, APrompt, AInitialMode: string; ACanRecurse: Boolean);
   end;
 
   TExportOptionsForm = class(TForm)
@@ -297,6 +318,150 @@ begin
   end;
 end;
 
+{ TPermissionForm }
+
+procedure TPermissionForm.ResetHint;
+begin
+  FHintLabel.Caption := 'Examples: 755 (folders), 644 (files). Recursive changes apply this mode to every item.';
+  FHintLabel.Font.Color := Palette.TextMuted;
+end;
+
+procedure TPermissionForm.ModeChanged(Sender: TObject);
+begin
+  ResetHint;
+end;
+
+procedure TPermissionForm.FormShown(Sender: TObject);
+begin
+  FModeEdit.Edit.SetFocus;
+  FModeEdit.Edit.SelectAll;
+end;
+
+procedure TPermissionForm.TryAccept;
+var
+  ModeValue: LongInt;
+begin
+  if not TryParseUnixMode(FModeEdit.Text, ModeValue) then
+  begin
+    FHintLabel.Caption := 'Enter 3 or 4 octal digits, such as 755 or 0644.';
+    FHintLabel.Font.Color := Palette.Danger;
+    FModeEdit.Edit.SetFocus;
+    FModeEdit.Edit.SelectAll;
+    Exit;
+  end;
+  ModalResult := mrOk;
+end;
+
+constructor TPermissionForm.Create(AOwner: TComponent; const ATitle, APrompt,
+  AInitialMode: string; ACanRecurse: Boolean);
+var
+  P: TThemePalette;
+begin
+  inherited CreateNew(AOwner);
+  P := Palette;
+  BorderStyle := bsDialog;
+  BorderIcons := [biSystemMenu];
+  Caption := ATitle;
+  Color := P.Back;
+  Position := poOwnerFormCenter;
+  ShowInTaskBar := stNever;
+  KeyPreview := True;
+  Font.Name := UiFontName;
+  Font.Size := Round(10 * GuiScale);
+  ClientWidth := Px(480);
+  ClientHeight := Px(336);
+
+  FTitleLabel := TLabel.Create(Self);
+  FTitleLabel.Parent := Self;
+  FTitleLabel.Caption := ATitle;
+  StyleLabel(FTitleLabel, 16, True, P.Text, Px(424));
+  FTitleLabel.SetBounds(Px(28), Px(22), Px(424), Px(32));
+
+  FPromptLabel := TLabel.Create(Self);
+  FPromptLabel.Parent := Self;
+  FPromptLabel.Caption := APrompt;
+  StyleLabel(FPromptLabel, 10, False, P.TextMuted, Px(424));
+  FPromptLabel.WordWrap := True;
+  FPromptLabel.SetBounds(Px(28), Px(62), Px(424), Px(42));
+
+  FModeLabel := TLabel.Create(Self);
+  FModeLabel.Parent := Self;
+  FModeLabel.Caption := 'Octal mode';
+  StyleLabel(FModeLabel, 9.5, True, P.Text, Px(424));
+  FModeLabel.SetBounds(Px(28), Px(116), Px(424), Px(20));
+
+  FModeEdit := TThemedEdit.Create(Self);
+  FModeEdit.Parent := Self;
+  FModeEdit.SetBounds(Px(28), Px(142), Px(424), Px(40));
+  FModeEdit.Text := AInitialMode;
+  FModeEdit.Placeholder := '755';
+  FModeEdit.Edit.OnChange := @ModeChanged;
+  FModeEdit.Edit.OnKeyDown := @EditKeyDown;
+
+  FHintLabel := TLabel.Create(Self);
+  FHintLabel.Parent := Self;
+  StyleLabel(FHintLabel, 9, False, P.TextMuted, Px(424));
+  FHintLabel.WordWrap := True;
+  FHintLabel.SetBounds(Px(28), Px(188), Px(424), Px(40));
+
+  FToggle := TToggleSwitch.Create(Self);
+  FToggle.Parent := Self;
+  FToggle.ShowCaption := True;
+  FToggle.Caption := 'Include files and folders inside selected folders';
+  FToggle.Checked := False;
+  FToggle.Enabled := ACanRecurse;
+  FToggle.Font.Name := UiFontName;
+  FToggle.Font.Size := Round(9.5 * GuiScale);
+  FToggle.SetBounds(Px(28), Px(238), Px(424), Px(30));
+
+  FCancelBtn := TFlatButton.Create(Self);
+  FCancelBtn.Parent := Self;
+  FCancelBtn.Caption := 'Cancel';
+  FCancelBtn.ButtonStyle := fbsSecondary;
+  FCancelBtn.OnClick := @CancelClicked;
+  FCancelBtn.SetBounds(Px(238), Px(282), Px(104), Px(38));
+
+  FOkBtn := TFlatButton.Create(Self);
+  FOkBtn.Parent := Self;
+  FOkBtn.Caption := 'Apply';
+  FOkBtn.ButtonStyle := fbsPrimary;
+  FOkBtn.OnClick := @OKClicked;
+  FOkBtn.SetBounds(Px(350), Px(282), Px(104), Px(38));
+
+  ResetHint;
+  OnShow := @FormShown;
+  CenterForm(Self, Px(480), Px(336));
+end;
+
+procedure TPermissionForm.OKClicked(Sender: TObject);
+begin
+  TryAccept;
+end;
+
+procedure TPermissionForm.CancelClicked(Sender: TObject);
+begin
+  ModalResult := mrCancel;
+end;
+
+procedure TPermissionForm.EditKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  if Key = VK_RETURN then
+  begin
+    Key := 0;
+    TryAccept;
+  end;
+end;
+
+procedure TPermissionForm.KeyDown(var Key: Word; Shift: TShiftState);
+begin
+  inherited KeyDown(Key, Shift);
+  if Key = VK_ESCAPE then
+  begin
+    Key := 0;
+    ModalResult := mrCancel;
+  end;
+end;
+
 { TExportOptionsForm }
 
 constructor TExportOptionsForm.Create(AOwner: TComponent);
@@ -404,6 +569,26 @@ begin
     Result := F.ShowModal = mrOk;
     if Result then
       AValue := F.Value;
+  finally
+    F.Free;
+  end;
+end;
+
+function PermissionDialog(const ATitle, APrompt, AInitialMode: string;
+  ACanRecurse: Boolean; out AMode: string; out ARecursive: Boolean): Boolean;
+var
+  F: TPermissionForm;
+begin
+  AMode := '';
+  ARecursive := False;
+  F := TPermissionForm.Create(DialogOwner, ATitle, APrompt, AInitialMode, ACanRecurse);
+  try
+    Result := F.ShowModal = mrOk;
+    if Result then
+    begin
+      AMode := Trim(F.FModeEdit.Text);
+      ARecursive := F.FToggle.Checked;
+    end;
   finally
     F.Free;
   end;

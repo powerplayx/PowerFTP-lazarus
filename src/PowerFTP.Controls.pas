@@ -15,7 +15,7 @@ type
     fiRefresh, fiFolder, fiFolderPlus, fiPencil, fiTrash, fiServe, fiQueue,
     fiGear, fiSites, fiExport, fiImport, fiRoot, fiChevronDown, fiClose,
     fiCheck, fiAdd, fiDuplicate, fiUse, fiQr, fiPlay, fiStop, fiBrowse,
-    fiSun, fiMoon);
+    fiSun, fiMoon, fiKey);
 
   TWordWrap = (wwNone);
 
@@ -424,6 +424,13 @@ begin
       begin
         ACanvas.Arc(CX - Half + 2, CY - Half + 2, CX + Half - 2, CY + Half - 2, 60, 300);
         ACanvas.Arc(CX - 1, CY - Half + 5, CX + Half + 4, CY + Half - 1, 40, 310);
+      end;
+    fiKey:
+      begin
+        ACanvas.Ellipse(CX - Half + 1, CY - Half + 1, CX - Half + 9, CY - Half + 9);
+        Line(CX - Half + 8, CY - Half + 8, CX + Half - 2, CY + Half - 2);
+        Line(CX + Half - 6, CY + Half - 2, CX + Half - 2, CY + Half - 6);
+        Line(CX + Half - 4, CY + Half - 7, CX, CY + Half - 3);
       end;
   end;
   ACanvas.Pen.Width := 1;

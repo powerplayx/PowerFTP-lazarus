@@ -37,6 +37,7 @@ type
     function RemoveFile(const Path: string; out Error: string): Boolean;
     function RemoveDirectory(const Path: string; out Error: string): Boolean;
     function RenameItem(const OldPath, NewPath: string; out Error: string): Boolean;
+    function SetPermissions(const Path, Mode: string; out Error: string): Boolean;
     function UploadFile(const LocalFile, RemoteFile: string;
       OnBytes: TClientTransferBytesEvent; IsCancelled: TClientCancelEvent;
       out Error: string): Boolean;
@@ -744,6 +745,44 @@ begin
   Result := (X div 100) = 2;
   if not Result then
     Error := 'Could not rename the remote item: ' + SafeErrorText(S.ResultString, 'server rejected RNTO.');
+end;
+
+function TFTPClient.SetPermissions(const Path, Mode: string; out Error: string): Boolean;
+var
+  S: TPowerFTPSend;
+  X: Integer;
+  ModeValue: LongInt;
+  Target: string;
+begin
+  Error := '';
+  if not FConnected then
+  begin
+    Error := 'Not connected.';
+    FLastError := Error;
+    Exit(False);
+  end;
+  if not FTPCommandPathSafe(Path) then
+  begin
+    Error := 'The remote path contains an invalid control character.';
+    FLastError := Error;
+    Exit(False);
+  end;
+  if not TryParseUnixMode(Mode, ModeValue) then
+  begin
+    Error := 'Enter a 3- or 4-digit octal permission mode, such as 755.';
+    FLastError := Error;
+    Exit(False);
+  end;
+  Target := RemoteNormalizeFile(Path);
+  S := TPowerFTPSend(FSession);
+  X := S.FTPCommand('SITE CHMOD ' + Trim(Mode) + ' ' + Target);
+  Result := (X div 100) = 2;
+  if not Result then
+  begin
+    Error := 'Could not set permissions for ' + Target + ': ' +
+      SafeErrorText(S.ResultString, 'server rejected SITE CHMOD.');
+    FLastError := Error;
+  end;
 end;
 
 function TFTPClient.UploadFile(const LocalFile, RemoteFile: string;

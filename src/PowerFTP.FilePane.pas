@@ -32,6 +32,7 @@ type
     FPill: TStatusPill;
     FPathEdit, FFilterEdit: TThemedEdit;
     FUpBtn, FQuickBtn, FRefreshBtn, FNewBtn, FRenameBtn, FDeleteBtn: TFlatButton;
+    FPermissionBtn: TFlatButton;
     FList: TFileListView;
     FMenu: TMenuPopup;
     FMenuMode: Integer;
@@ -41,6 +42,7 @@ type
     FOnNewFolderRequest: TFilePaneNotifyEvent;
     FOnRenameRequest: TFilePaneNotifyEvent;
     FOnDeleteRequest: TFilePaneNotifyEvent;
+    FOnPermissionRequest: TFilePaneNotifyEvent;
     FOnActivateEntry: TFilePaneEntryEvent;
     FOnSelectionChanged: TFilePaneNotifyEvent;
     FOnTreeRequest: TFilePaneNotifyEvent;
@@ -55,6 +57,7 @@ type
     procedure NewClicked(Sender: TObject);
     procedure RenameClicked(Sender: TObject);
     procedure DeleteClicked(Sender: TObject);
+    procedure PermissionClicked(Sender: TObject);
     procedure ListItemActivate(Entry: TFileEntry);
     procedure ListSelectionChanged;
     procedure ListSortRequest(Column: TFileColumn);
@@ -101,6 +104,7 @@ type
     property OnNewFolderRequest: TFilePaneNotifyEvent read FOnNewFolderRequest write FOnNewFolderRequest;
     property OnRenameRequest: TFilePaneNotifyEvent read FOnRenameRequest write FOnRenameRequest;
     property OnDeleteRequest: TFilePaneNotifyEvent read FOnDeleteRequest write FOnDeleteRequest;
+    property OnPermissionRequest: TFilePaneNotifyEvent read FOnPermissionRequest write FOnPermissionRequest;
     property OnActivateEntry: TFilePaneEntryEvent read FOnActivateEntry write FOnActivateEntry;
     property OnSelectionChanged: TFilePaneNotifyEvent read FOnSelectionChanged write FOnSelectionChanged;
     property OnTreeRequest: TFilePaneNotifyEvent read FOnTreeRequest write FOnTreeRequest;
@@ -248,6 +252,13 @@ begin
   FDeleteBtn.OnClick := @DeleteClicked;
   FDeleteBtn.Height := Px(30);
 
+  if not FLocal then
+  begin
+    FPermissionBtn := NewButton('Permissions', fbsGhost, fiKey);
+    FPermissionBtn.OnClick := @PermissionClicked;
+    FPermissionBtn.Height := Px(30);
+  end;
+
   FDropHint := TLabel.Create(Self);
   FDropHint.Parent := Self;
   MakeLabel(FDropHint);
@@ -325,6 +336,7 @@ begin
   if FNewBtn <> nil then FNewBtn.ApplyTheme;
   if FRenameBtn <> nil then FRenameBtn.ApplyTheme;
   if FDeleteBtn <> nil then FDeleteBtn.ApplyTheme;
+  if FPermissionBtn <> nil then FPermissionBtn.ApplyTheme;
   if FList <> nil then FList.ApplyTheme;
 end;
 
@@ -545,6 +557,8 @@ begin
   FNewBtn.Enabled := EnabledNow;
   FRenameBtn.Enabled := EnabledNow;
   FDeleteBtn.Enabled := EnabledNow;
+  if FPermissionBtn <> nil then
+    FPermissionBtn.Enabled := EnabledNow;
   FFilterEdit.Enabled := EnabledNow;
   FPathEdit.Enabled := EnabledNow;
   FList.Enabled := EnabledNow;
@@ -702,6 +716,12 @@ begin
     FOnDeleteRequest(Self);
 end;
 
+procedure TFilePane.PermissionClicked(Sender: TObject);
+begin
+  if Assigned(FOnPermissionRequest) then
+    FOnPermissionRequest(Self);
+end;
+
 procedure TFilePane.ListItemActivate(Entry: TFileEntry);
 begin
   if Assigned(FOnActivateEntry) then
@@ -807,7 +827,7 @@ end;
 procedure TFilePane.Resize;
 var
   Pad, TopY, ToolY, ToolH, FilterY, FilterH, FooterY, FooterH, ListY, ListH: Integer;
-  UpW, QuickW, RefreshW, PathW, Gap: Integer;
+  UpW, QuickW, RefreshW, PathW, Gap, FooterRight: Integer;
 begin
   inherited Resize;
   if FList = nil then
@@ -846,7 +866,13 @@ begin
   FNewBtn.SetBounds(Pad, FooterY, Px(104), FooterH);
   FRenameBtn.SetBounds(Pad + Px(104) + Px(2), FooterY, Px(88), FooterH);
   FDeleteBtn.SetBounds(Pad + Px(104) + Px(88) + Px(4), FooterY, Px(76), FooterH);
-  if ClientWidth >= Px(470) then
+  FooterRight := Pad + Px(104) + Px(2) + Px(88) + Px(2) + Px(76);
+  if FPermissionBtn <> nil then
+  begin
+    FPermissionBtn.SetBounds(FooterRight + Px(2), FooterY, Px(112), FooterH);
+    FooterRight := FooterRight + Px(2) + Px(112);
+  end;
+  if ClientWidth >= FooterRight + Px(8) + Px(180) + Pad then
   begin
     FDropHint.Visible := True;
     FDropHint.SetBounds(ClientWidth - Pad - Px(180), FooterY + Px(6), Px(180), Px(20));
