@@ -24,8 +24,10 @@ function LocalDefaultDirectory: string;
 function LocalPathForDisplay(const Path: string): string;
 procedure ScanLocalTree(const Root: string; Result: TLocalPathList; out Error: string);
 function CopyLocalPath(const Source, Target: string; Errors: TStrings): Boolean;
-function DeleteLocalPaths(Paths: TStrings; Errors: TStrings): Boolean;
-function DeleteLocalPath(const Path: string; Errors: TStrings): Boolean;
+function DeleteLocalPaths(Paths: TStrings; Errors: TStrings;
+  OnDeleted: TPathItemEvent = nil; IsCancelled: TPathCancelEvent = nil): Boolean;
+function DeleteLocalPath(const Path: string; Errors: TStrings;
+  OnDeleted: TPathItemEvent = nil; IsCancelled: TPathCancelEvent = nil): Boolean;
 function EnsureLocalDirectory(const Path: string; out Error: string): Boolean;
 function LocalTotalBytes(const Tree: TLocalPathList; const Root: string): Int64;
 
@@ -441,7 +443,13 @@ begin
   end;
 end;
 
-function DeleteLocalPath(const Path: string; Errors: TStrings): Boolean;
+function LocalDeleteCancelled(IsCancelled: TPathCancelEvent): Boolean;
+begin
+  Result := Assigned(IsCancelled) and IsCancelled();
+end;
+
+function DeleteLocalPath(const Path: string; Errors: TStrings;
+  OnDeleted: TPathItemEvent; IsCancelled: TPathCancelEvent): Boolean;
 var
   Search: TSearchRec;
   Res: LongInt;
@@ -449,9 +457,16 @@ var
   ChildOk: Boolean;
 begin
   Result := True;
+  if LocalDeleteCancelled(IsCancelled) then
+    Exit(False);
   Full := ExpandFileName(Path);
   if IsSymlink(Full) then
-    Exit(DeleteSinglePath(Full, Errors));
+  begin
+    Result := DeleteSinglePath(Full, Errors);
+    if Result and Assigned(OnDeleted) then
+      OnDeleted(Full);
+    Exit;
+  end;
   if DirectoryExists(Full) then
   begin
     Res := FindFirst(IncludeTrailingPathDelimiter(Full) + '*', faAnyFile, Search);
@@ -460,18 +475,41 @@ begin
       begin
         if (Search.Name <> '.') and (Search.Name <> '..') then
         begin
-          ChildOk := DeleteLocalPath(IncludeTrailingPathDelimiter(Full) + Search.Name, Errors);
-          Result := Result and ChildOk;
+          if LocalDeleteCancelled(IsCancelled) then
+          begin
+            Result := False;
+            Break;
+          end;
+          ChildOk := DeleteLocalPath(IncludeTrailingPathDelimiter(Full) + Search.Name,
+            Errors, OnDeleted, IsCancelled);
+          if not ChildOk then
+          begin
+            Result := False;
+            if LocalDeleteCancelled(IsCancelled) then
+              Break;
+          end;
         end;
         Res := FindNext(Search);
       end;
     finally
       FindClose(Search);
     end;
-    Result := DeleteSinglePath(Full, Errors) and Result;
+    if LocalDeleteCancelled(IsCancelled) then
+      Exit(False);
+    if DeleteSinglePath(Full, Errors) then
+    begin
+      if Assigned(OnDeleted) then
+        OnDeleted(Full);
+    end
+    else
+      Result := False;
   end
   else if FileExists(Full) then
-    Result := DeleteSinglePath(Full, Errors)
+  begin
+    Result := DeleteSinglePath(Full, Errors);
+    if Result and Assigned(OnDeleted) then
+      OnDeleted(Full);
+  end
   else
   begin
     if Errors <> nil then
@@ -480,7 +518,8 @@ begin
   end;
 end;
 
-function DeleteLocalPaths(Paths: TStrings; Errors: TStrings): Boolean;
+function DeleteLocalPaths(Paths: TStrings; Errors: TStrings;
+  OnDeleted: TPathItemEvent; IsCancelled: TPathCancelEvent): Boolean;
 var
   I: Integer;
 begin
@@ -488,8 +527,14 @@ begin
   if Paths = nil then
     Exit;
   for I := 0 to Paths.Count - 1 do
-    if not DeleteLocalPath(Paths[I], Errors) then
+  begin
+    if LocalDeleteCancelled(IsCancelled) then
+      Exit(False);
+    if not DeleteLocalPath(Paths[I], Errors, OnDeleted, IsCancelled) then
       Result := False;
+    if LocalDeleteCancelled(IsCancelled) then
+      Exit(False);
+  end;
 end;
 
 end.

@@ -78,6 +78,7 @@ type
     procedure SetWaitMessage(const AMessage: string);
     function OperationElapsedText: string;
     procedure UpdatePermissionProgress(AWorker: TThread);
+    procedure UpdateDeleteProgress(AWorker: TThread);
     procedure CancelWaitClicked(Sender: TObject);
     procedure KeepRemoteConnectionAlive;
     function ReconnectRemoteClient: Boolean;
@@ -193,6 +194,11 @@ type
     FSite: TSiteProfile;
     FRemoteTargets: TList;
     FErrors: TStringList;
+    FLock: TCriticalSection;
+    FProgressCount: Integer;
+    FCancelRequested: Boolean;
+    function IsCancelled: Boolean;
+    procedure ItemDeleted(const Path: string);
   protected
     procedure Execute; override;
   public
@@ -200,6 +206,8 @@ type
     constructor CreateRemote(const ASite: TSiteProfile; ATargets: TList);
     destructor Destroy; override;
     function TakeErrors: TStringList;
+    procedure RequestCancel;
+    procedure GetProgress(out AProcessed: Integer; out ACancelled: Boolean);
     property IsLocal: Boolean read FIsLocal;
   end;
 
@@ -214,6 +222,9 @@ begin
   FSite := nil;
   FRemoteTargets := nil;
   FErrors := TStringList.Create;
+  FLock := TCriticalSection.Create;
+  FProgressCount := 0;
+  FCancelRequested := False;
 end;
 
 constructor TDeleteWorker.CreateRemote(const ASite: TSiteProfile; ATargets: TList);
@@ -225,6 +236,9 @@ begin
   FSite := ASite.Clone;
   FRemoteTargets := ATargets;
   FErrors := TStringList.Create;
+  FLock := TCriticalSection.Create;
+  FProgressCount := 0;
+  FCancelRequested := False;
 end;
 
 destructor TDeleteWorker.Destroy;
@@ -240,6 +254,7 @@ begin
     FRemoteTargets.Free;
   end;
   FErrors.Free;
+  FLock.Free;
   inherited Destroy;
 end;
 
@@ -247,6 +262,47 @@ function TDeleteWorker.TakeErrors: TStringList;
 begin
   Result := FErrors;
   FErrors := nil;
+end;
+
+function TDeleteWorker.IsCancelled: Boolean;
+begin
+  FLock.Enter;
+  try
+    Result := FCancelRequested;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TDeleteWorker.ItemDeleted(const Path: string);
+begin
+  FLock.Enter;
+  try
+    Inc(FProgressCount);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TDeleteWorker.RequestCancel;
+begin
+  FLock.Enter;
+  try
+    FCancelRequested := True;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TDeleteWorker.GetProgress(out AProcessed: Integer; out ACancelled: Boolean);
+begin
+  FLock.Enter;
+  try
+    AProcessed := FProgressCount;
+    ACancelled := FCancelRequested;
+  finally
+    FLock.Leave;
+  end;
 end;
 
 procedure TDeleteWorker.Execute;
@@ -261,7 +317,7 @@ begin
   begin
     try
       if FLocalPaths <> nil then
-        DeleteLocalPaths(FLocalPaths, FErrors);
+        DeleteLocalPaths(FLocalPaths, FErrors, @ItemDeleted, @IsCancelled);
     except
       on E: Exception do
         FErrors.Add(E.Message);
@@ -272,29 +328,40 @@ begin
   try
     try
       Client := TFTPClient.Create(FSite);
+      Client.TimeoutMs := 30000;
       if not Client.Connect then
       begin
-        for I := 0 to FRemoteTargets.Count - 1 do
-          FErrors.Add(TRemoteTarget(FRemoteTargets[I]).Path + '  -  ' +
-            Trim(Client.LastError));
+        if not IsCancelled then
+          for I := 0 to FRemoteTargets.Count - 1 do
+            FErrors.Add(TRemoteTarget(FRemoteTargets[I]).Path + '  -  ' +
+              Trim(Client.LastError));
       end
       else
       begin
         for I := 0 to FRemoteTargets.Count - 1 do
         begin
+          if IsCancelled then
+            Break;
           Target := TRemoteTarget(FRemoteTargets[I]);
           try
             Err := '';
             if Target.IsDirectory then
-              Ok := Client.DeleteTree(Target.Path, Err)
+              Ok := Client.DeleteTree(Target.Path, Err, @ItemDeleted, @IsCancelled)
             else
+            begin
               Ok := Client.RemoveFile(Target.Path, Err);
-            if not Ok then
+              if Ok then
+                ItemDeleted(Target.Path);
+            end;
+            if (not Ok) and (not IsCancelled) then
               FErrors.Add(Target.Path + '  -  ' + Trim(Err));
           except
             on E: Exception do
-              FErrors.Add(Target.Path + '  -  ' + E.Message);
+              if not IsCancelled then
+                FErrors.Add(Target.Path + '  -  ' + E.Message);
           end;
+          if IsCancelled then
+            Break;
         end;
       end;
     except
@@ -1402,19 +1469,65 @@ begin
   SetWaitMessage(Msg);
 end;
 
+procedure TPowerFTPMainForm.UpdateDeleteProgress(AWorker: TThread);
+var
+  Worker: TDeleteWorker;
+  Processed: Integer;
+  Cancelled: Boolean;
+  Msg, Side: string;
+begin
+  if AWorker = nil then
+    Exit;
+  Worker := TDeleteWorker(AWorker);
+  Worker.GetProgress(Processed, Cancelled);
+  if Cancelled then
+  begin
+    if Worker.IsLocal then
+      Msg := 'Cancelling... Please wait.'
+    else
+      Msg := 'Cancelling... waiting for the current server command. Please wait.';
+  end
+  else
+  begin
+    if Worker.IsLocal then
+      Side := 'local'
+    else
+      Side := 'remote';
+    Msg := 'Deleting ' + Side + ' items... ' + IntToStr(Processed) +
+      ' removed (' + OperationElapsedText + ').';
+  end;
+  SetWaitMessage(Msg);
+end;
+
 procedure TPowerFTPMainForm.CancelWaitClicked(Sender: TObject);
 var
-  Worker: TPremissionWorker;
+  PermissionWorker: TPremissionWorker;
+  DeleteWorker: TDeleteWorker;
 begin
-  if FPermissionThread = nil then
+  if FPermissionThread <> nil then
+  begin
+    PermissionWorker := TPremissionWorker(FPermissionThread);
+    if PermissionWorker.Finished then
+      Exit;
+    PermissionWorker.RequestCancel;
+    if FWaitCancelBtn <> nil then
+      FWaitCancelBtn.Enabled := False;
+    SetWaitMessage('Cancelling... waiting for the current server command. Please wait.');
     Exit;
-  Worker := TPremissionWorker(FPermissionThread);
-  if Worker.Finished then
-    Exit;
-  Worker.RequestCancel;
-  if FWaitCancelBtn <> nil then
-    FWaitCancelBtn.Enabled := False;
-  SetWaitMessage('Cancelling... waiting for the current server command. Please wait.');
+  end;
+  if FDeleteThread <> nil then
+  begin
+    DeleteWorker := TDeleteWorker(FDeleteThread);
+    if DeleteWorker.Finished then
+      Exit;
+    DeleteWorker.RequestCancel;
+    if FWaitCancelBtn <> nil then
+      FWaitCancelBtn.Enabled := False;
+    if DeleteWorker.IsLocal then
+      SetWaitMessage('Cancelling... Please wait.')
+    else
+      SetWaitMessage('Cancelling... waiting for the current server command. Please wait.');
+  end;
 end;
 
 procedure TPowerFTPMainForm.KeepRemoteConnectionAlive;
@@ -1525,7 +1638,7 @@ procedure TPowerFTPMainForm.StartDeleteWorker(AWorker: TThread; const AMessage: 
 begin
   if AWorker = nil then
     Exit;
-  BeginOperation(AMessage);
+  BeginOperation(AMessage, True);
   FDeleteThread := AWorker;
   try
     AWorker.Start;
@@ -1542,16 +1655,23 @@ var
   Worker: TDeleteWorker;
   Errors: TStringList;
   WasLocal: Boolean;
+  Processed: Integer;
+  Cancelled: Boolean;
   ErrorTitle, ErrorStatus, SuccessStatus: string;
+  Side: string;
 begin
   if FDeleteThread = nil then
     Exit;
   Worker := TDeleteWorker(FDeleteThread);
   if not Worker.Finished then
+  begin
+    UpdateDeleteProgress(FDeleteThread);
     Exit;
+  end;
   FDeleteThread := nil;
   Worker.WaitFor;
   WasLocal := Worker.IsLocal;
+  Worker.GetProgress(Processed, Cancelled);
   Errors := Worker.TakeErrors;
   Worker.Free;
   EndOperation;
@@ -1574,7 +1694,21 @@ begin
       ErrorStatus := 'Some remote items could not be deleted.';
       SuccessStatus := 'Deleted remote items.';
     end;
-    if Errors.Count > 0 then
+    if WasLocal then
+      Side := 'local'
+    else
+      Side := 'remote';
+    if Cancelled then
+    begin
+      if Processed = 0 then
+        SetStatus('Deletion cancelled.', stNormal)
+      else if Processed = 1 then
+        SetStatus('Deletion cancelled after removing 1 ' + Side + ' item.', stNormal)
+      else
+        SetStatus('Deletion cancelled after removing ' + IntToStr(Processed) +
+          ' ' + Side + ' items.', stNormal);
+    end
+    else if Errors.Count > 0 then
     begin
       ShowErrorDialog(ErrorTitle, FailureText(Errors));
       SetStatus(ErrorStatus, stError);

@@ -47,8 +47,10 @@ type
     function DownloadFile(const RemoteFile, LocalFile: string;
       OnBytes: TClientTransferBytesEvent; IsCancelled: TClientCancelEvent;
       out Error: string): Boolean;
-    function DeleteTree(const Path: string; out Error: string): Boolean;
-    function ClearDirectoryTree(const Path: string; Errors: TStrings): Boolean;
+    function DeleteTree(const Path: string; out Error: string;
+      OnDeleted: TPathItemEvent = nil; IsCancelled: TPathCancelEvent = nil): Boolean;
+    function ClearDirectoryTree(const Path: string; Errors: TStrings;
+      OnDeleted: TPathItemEvent = nil; IsCancelled: TPathCancelEvent = nil): Boolean;
   end;
 
 function FTPPathsEqual(const A, B: string): Boolean;
@@ -849,7 +851,13 @@ begin
     FLastError := Error;
 end;
 
-function TFTPClient.ClearDirectoryTree(const Path: string; Errors: TStrings): Boolean;
+function DeleteCancelled(IsCancelled: TPathCancelEvent): Boolean;
+begin
+  Result := Assigned(IsCancelled) and IsCancelled();
+end;
+
+function TFTPClient.ClearDirectoryTree(const Path: string; Errors: TStrings;
+  OnDeleted: TPathItemEvent; IsCancelled: TPathCancelEvent): Boolean;
 var
   Entries: TList;
   I: Integer;
@@ -858,6 +866,8 @@ var
   Ok: Boolean;
 begin
   Result := True;
+  if DeleteCancelled(IsCancelled) then
+    Exit(False);
   Entries := TList.Create;
   try
     if not ListDirectory(Path, Entries, Err) then
@@ -866,8 +876,15 @@ begin
         Errors.Add(Err);
       Exit(False);
     end;
+    if DeleteCancelled(IsCancelled) then
+      Exit(False);
     for I := 0 to Entries.Count - 1 do
     begin
+      if DeleteCancelled(IsCancelled) then
+      begin
+        Result := False;
+        Break;
+      end;
       E := TFileEntry(Entries[I]);
       if (E.Name = '.') or (E.Name = '..') then
         Continue;
@@ -875,9 +892,16 @@ begin
       Err := '';
       if E.IsDirectory then
       begin
-        Ok := ClearDirectoryTree(Child, Errors);
+        Ok := ClearDirectoryTree(Child, Errors, OnDeleted, IsCancelled);
+        if DeleteCancelled(IsCancelled) then
+        begin
+          Result := False;
+          Break;
+        end;
         if Ok then
-          Ok := RemoveDirectory(Child, Err);
+          Ok := RemoveDirectory(Child, Err)
+        else
+          Ok := False;
       end
       else
         Ok := RemoveFile(Child, Err);
@@ -885,8 +909,11 @@ begin
       begin
         Result := False;
         if Err <> '' then
-          Errors.Add(Err);
+          if Errors <> nil then
+            Errors.Add(Err);
       end;
+      if Ok and Assigned(OnDeleted) then
+        OnDeleted(Child);
     end;
   finally
     for I := 0 to Entries.Count - 1 do
@@ -895,22 +922,28 @@ begin
   end;
 end;
 
-function TFTPClient.DeleteTree(const Path: string; out Error: string): Boolean;
+function TFTPClient.DeleteTree(const Path: string; out Error: string;
+  OnDeleted: TPathItemEvent; IsCancelled: TPathCancelEvent): Boolean;
 var
   Errors: TStringList;
-  I: Integer;
   DirPath: string;
 begin
   Error := '';
   Errors := TStringList.Create;
   try
     DirPath := RemoteNormalizeDirectory(Path);
-    Result := ClearDirectoryTree(DirPath, Errors);
+    if DeleteCancelled(IsCancelled) then
+      Exit(False);
+    Result := ClearDirectoryTree(DirPath, Errors, OnDeleted, IsCancelled);
+    if DeleteCancelled(IsCancelled) then
+      Exit(False);
     if not RemoveDirectory(DirPath, Error) then
     begin
       Result := False;
       Errors.Add(Error);
-    end;
+    end
+    else if Assigned(OnDeleted) then
+      OnDeleted(DirPath);
     if Errors.Count > 0 then
     begin
       Result := False;

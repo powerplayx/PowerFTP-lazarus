@@ -34,8 +34,9 @@ Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
   a per-start self-signed certificate, and opens a receiver QR dialog automatically. The QR payload
   is a `powerftp://receiver?...` link with the current LAN address, port, protocol, username and
   password.
-- **File management** — New folder, Rename and recursive Delete for both panes; local read-only
-  failures are reported without stopping the rest.
+- **File management** — New folder, Rename and recursive Delete for both panes. Background
+  deletions show live progress and can be cancelled; local read-only failures are reported
+  without stopping the rest.
 - **Remote permissions** — set an octal permission mode on checked or highlighted remote files
   and folders. When folders are selected, an option also updates every file and folder inside
   them. Recursive runs show live progress and can be cancelled. Uses `SITE CHMOD`; the built-in
@@ -111,8 +112,8 @@ override either. To package an existing `dist\PowerFTP.exe` without recompiling:
 build-msi.bat -SkipBuild -WixDir "C:\Program Files (x86)\WiX Toolset v3.14\bin"
 ```
 
-The result is `dist\PowerFTP-1.08-win64.msi`. Installation requires elevation. This build reports
-version 1.08 (0.93 + build 15/100). The upstream feature baseline remains v0.9.3. Neither the
+The result is `dist\PowerFTP-1.09-win64.msi`. Installation requires elevation. This build reports
+version 1.09 (0.93 + build 16/100). The upstream feature baseline remains v0.9.3. Neither the
 executable nor the MSI is code-signed, so sign both with your own certificate before public
 distribution.
 

@@ -8,7 +8,7 @@ uses
   SysUtils, Classes, DateUtils;
 
 const
-  PowerFTPVersion = '1.08';
+  PowerFTPVersion = '1.09';
   PowerFTPAppName = 'PowerFTP';
 
   PaneLocal = 'local';
@@ -26,6 +26,9 @@ const
   ReceiverLinkPrefix = 'powerftp://receiver?';
 
 type
+  TPathItemEvent = procedure(const Path: string) of object;
+  TPathCancelEvent = function: Boolean of object;
+
   TSiteProfile = class(TObject)
   private
     function GetUseTLS: Boolean;

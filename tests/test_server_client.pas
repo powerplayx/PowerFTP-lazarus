@@ -5,9 +5,28 @@ uses
   cthreads, Classes, SysUtils,
   PowerFTP.Types, PowerFTP.Server, PowerFTP.FTPClient, PowerFTP.FileOps;
 
+type
+  TDeleteCancelProbe = class
+  public
+    Count: Integer;
+    CancelAt: Integer;
+    procedure ItemDeleted(const Path: string);
+    function ShouldCancel: Boolean;
+  end;
+
 var
   Failures: Integer = 0;
   WorkDir: string;
+
+procedure TDeleteCancelProbe.ItemDeleted(const Path: string);
+begin
+  Inc(Count);
+end;
+
+function TDeleteCancelProbe.ShouldCancel: Boolean;
+begin
+  Result := Count >= CancelAt;
+end;
 
 procedure Check(ACondition: Boolean; const ALabel: string);
 begin
@@ -66,6 +85,7 @@ var
   Err, Step: string;
   Entries: TList;
   LocalFile, Root, TlsTag: string;
+  Probe: TDeleteCancelProbe;
 begin
   if UseTls then
     TlsTag := 'FTPS'
@@ -138,6 +158,18 @@ begin
             TlsTag + ' upload tree root file: ' + Err);
           Check(Client.UploadFile(LocalFile, '/tree/sub/child.txt', nil, nil, Err),
             TlsTag + ' upload tree child file: ' + Err);
+          Probe := TDeleteCancelProbe.Create;
+          try
+            Probe.Count := 0;
+            Probe.CancelAt := 1;
+            Check(not Client.DeleteTree('/tree', Err, @Probe.ItemDeleted, @Probe.ShouldCancel),
+              TlsTag + ' recursive delete can be cancelled');
+            Check(Probe.Count >= 1, TlsTag + ' recursive delete reports progress');
+            Check(DirectoryExists(Root + '/tree'),
+              TlsTag + ' cancelled recursive delete leaves the tree');
+          finally
+            Probe.Free;
+          end;
           Check(Client.DeleteTree('/tree', Err), TlsTag + ' delete nested tree: ' + Err);
           Check(not DirectoryExists(Root + '/tree'), TlsTag + ' nested tree removed');
           ClearEntries(Entries);
