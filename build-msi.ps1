@@ -8,7 +8,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$version = '0.9.3.5'
+$version = '0.9.3.6'
 $msi = Join-Path $root "dist\PowerFTP-$version-win64.msi"
 $wxs = Join-Path $root 'installer\PowerFTP.wxs'
 $buildDir = Join-Path $root 'build\installer'
@@ -92,6 +92,11 @@ foreach ($relative in $required) {
   if (-not (Test-Path -LiteralPath (Join-Path $root $relative))) {
     throw "Required build input is missing: $relative"
   }
+}
+
+$wxsText = Get-Content -LiteralPath $wxs -Raw
+if ($wxsText -notmatch ('Version="' + [regex]::Escape($version) + '"')) {
+  throw "Product Version in installer\PowerFTP.wxs does not match installer version $version."
 }
 
 $resolvedWix = Resolve-WixDir $WixDir

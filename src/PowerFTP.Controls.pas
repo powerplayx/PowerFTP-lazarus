@@ -169,6 +169,7 @@ type
   protected
     procedure Paint; override;
     procedure Resize; override;
+    procedure SetParent(AParent: TWinControl); override;
     procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
     procedure EnabledChanged; override;
   public
@@ -1255,13 +1256,22 @@ begin
   FEdit.OnEnter := @EditEnter;
   FEdit.OnExit := @EditExit;
   FEdit.Color := Palette.Surface2;
+  ApplyTheme;
 end;
 
 procedure TThemedEdit.ApplyTheme;
 begin
+  if FEdit = nil then
+    Exit;
   FEdit.Color := Palette.Surface2;
   FEdit.Font.Color := Palette.Text;
   Invalidate;
+end;
+
+procedure TThemedEdit.SetParent(AParent: TWinControl);
+begin
+  inherited SetParent(AParent);
+  ApplyTheme;
 end;
 
 procedure TThemedEdit.SetText(const Value: string);
