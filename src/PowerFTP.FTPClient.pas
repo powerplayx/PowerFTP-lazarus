@@ -19,6 +19,7 @@ type
     FLastError: string;
     FMlsdUnsupported: Boolean;
     FListAUnsupported: Boolean;
+    FTimeoutMs: Integer;
     FCurrentPath: string;
     function Session: TObject;
     function GetSession: TObject;
@@ -29,6 +30,7 @@ type
     property Connected: Boolean read FConnected;
     property LastError: string read FLastError;
     property Site: TSiteProfile read FSite;
+    property TimeoutMs: Integer read FTimeoutMs write FTimeoutMs;
     function Connect: Boolean;
     procedure Disconnect;
     procedure Abort;
@@ -38,6 +40,7 @@ type
     function RemoveDirectory(const Path: string; out Error: string): Boolean;
     function RenameItem(const OldPath, NewPath: string; out Error: string): Boolean;
     function SetPermissions(const Path, Mode: string; out Error: string): Boolean;
+    function NoOp: Boolean;
     function UploadFile(const LocalFile, RemoteFile: string;
       OnBytes: TClientTransferBytesEvent; IsCancelled: TClientCancelEvent;
       out Error: string): Boolean;
@@ -478,6 +481,7 @@ begin
   FLastError := '';
   FMlsdUnsupported := False;
   FListAUnsupported := False;
+  FTimeoutMs := 120000;
   FCurrentPath := '/';
 end;
 
@@ -523,7 +527,7 @@ begin
   S.WantTLS := FSite.UseTLS;
   S.TLSonData := True;
   S.FullSSL := False;
-  S.Timeout := 120000;
+  S.Timeout := FTimeoutMs;
   S.Sock.SSL.VerifyCert := not FSite.TrustInvalidCertificate;
   S.Sock.SSL.SSLType := LT_all;
   if not S.LoginSecure(Err) then
@@ -745,6 +749,28 @@ begin
   Result := (X div 100) = 2;
   if not Result then
     Error := 'Could not rename the remote item: ' + SafeErrorText(S.ResultString, 'server rejected RNTO.');
+end;
+
+function TFTPClient.NoOp: Boolean;
+var
+  S: TPowerFTPSend;
+  OldTimeout: Integer;
+begin
+  Result := False;
+  if (not FConnected) or (FSession = nil) then
+    Exit;
+  S := TPowerFTPSend(FSession);
+  OldTimeout := S.Timeout;
+  try
+    S.Timeout := 10000;
+    try
+      Result := (S.FTPCommand('NOOP') div 100) = 2;
+    except
+      Result := False;
+    end;
+  finally
+    S.Timeout := OldTimeout;
+  end;
 end;
 
 function TFTPClient.SetPermissions(const Path, Mode: string; out Error: string): Boolean;

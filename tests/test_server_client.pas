@@ -97,6 +97,7 @@ begin
       Check(Client.Connect, TlsTag + ' connect: ' + Client.LastError);
       if Client.Connected then
       begin
+        Check(Client.NoOp, TlsTag + ' NOOP keepalive');
         Entries := TList.Create;
         try
           Check(Client.ListDirectory('/', Entries, Err), TlsTag + ' list root: ' + Err);

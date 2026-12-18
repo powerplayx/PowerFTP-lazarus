@@ -32,6 +32,9 @@ type
     FCompactHeader, FBodyWide: Boolean;
     FClosing: Boolean;
     FOperationBusy: Boolean;
+    FOperationStartedAt: TDateTime;
+    FRemoteKeepAliveAt: TDateTime;
+    FRemotePingFailed: Boolean;
     FDeleteThread: TThread;
     FPermissionThread: TThread;
     FServerForm: TServerForm;
@@ -50,6 +53,7 @@ type
     FQueueBtn, FCancelBtn: TFlatButton;
     FWaitCard: TCard;
     FWaitTitle, FWaitMessage: TLabel;
+    FWaitCancelBtn: TFlatButton;
     procedure BuildHeader;
     procedure BuildPanes;
     procedure BuildRail;
@@ -69,8 +73,15 @@ type
     procedure SetPaneMode(const AMode: string; Persist: Boolean);
     procedure SetStatus(const AText: string; ATone: TStatusTone);
     procedure RefreshStatusLabel;
-    procedure BeginOperation(const AMessage: string);
+    procedure BeginOperation(const AMessage: string; ACanCancel: Boolean = False);
     procedure EndOperation;
+    procedure SetWaitMessage(const AMessage: string);
+    function OperationElapsedText: string;
+    procedure UpdatePermissionProgress(AWorker: TThread);
+    procedure CancelWaitClicked(Sender: TObject);
+    procedure KeepRemoteConnectionAlive;
+    function ReconnectRemoteClient: Boolean;
+    procedure RefreshRemoteAfterOperation;
     procedure LockUiForOperation;
     procedure UnlockUiAfterOperation;
     procedure StartDeleteWorker(AWorker: TThread; const AMessage: string);
@@ -158,7 +169,7 @@ uses
   PowerFTP.FileListView, PowerFTP.FileOps, PowerFTP.RowList,
   PowerFTP.Dialogs, PowerFTP.SiteEditorForm, PowerFTP.SitesForm,
   PowerFTP.SettingsForm, PowerFTP.QueueForm, PowerFTP.TreeForm,
-  PowerFTP.Server;
+  PowerFTP.Server, SyncObjs;
 
 const
   CmdSiteNew = 900;
@@ -308,8 +319,12 @@ type
     FRecursive: Boolean;
     FErrors: TStringList;
     FChanged: Integer;
+    FLock: TCriticalSection;
+    FProgressCount: Integer;
+    FCancelRequested: Boolean;
     procedure ApplyOne(Client: TFTPClient; const Path: string);
     procedure ApplyTree(Client: TFTPClient; const Path: string; Depth: Integer);
+    function IsCancelled: Boolean;
   protected
     procedure Execute; override;
   public
@@ -317,7 +332,10 @@ type
       const AMode: string; ARecursive: Boolean);
     destructor Destroy; override;
     function TakeErrors: TStringList;
+    procedure RequestCancel;
+    procedure GetProgress(out AProcessed: Integer; out ACancelled: Boolean);
     property ChangedCount: Integer read FChanged;
+    property Recursive: Boolean read FRecursive;
   end;
 
 constructor TPremissionWorker.CreateRemote(const ASite: TSiteProfile; ATargets: TList;
@@ -331,6 +349,9 @@ begin
   FRecursive := ARecursive;
   FErrors := TStringList.Create;
   FChanged := 0;
+  FLock := TCriticalSection.Create;
+  FProgressCount := 0;
+  FCancelRequested := False;
 end;
 
 destructor TPremissionWorker.Destroy;
@@ -345,6 +366,7 @@ begin
     FTargets.Free;
   end;
   FErrors.Free;
+  FLock.Free;
   inherited Destroy;
 end;
 
@@ -354,14 +376,53 @@ begin
   FErrors := nil;
 end;
 
+function TPremissionWorker.IsCancelled: Boolean;
+begin
+  FLock.Enter;
+  try
+    Result := FCancelRequested;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TPremissionWorker.RequestCancel;
+begin
+  FLock.Enter;
+  try
+    FCancelRequested := True;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TPremissionWorker.GetProgress(out AProcessed: Integer; out ACancelled: Boolean);
+begin
+  FLock.Enter;
+  try
+    AProcessed := FProgressCount;
+    ACancelled := FCancelRequested;
+  finally
+    FLock.Leave;
+  end;
+end;
+
 procedure TPremissionWorker.ApplyOne(Client: TFTPClient; const Path: string);
 var
   Err: string;
 begin
+  if IsCancelled then
+    Exit;
   if Client.SetPermissions(Path, FMode, Err) then
     Inc(FChanged)
   else
     FErrors.Add(Path + '  -  ' + Trim(Err));
+  FLock.Enter;
+  try
+    Inc(FProgressCount);
+  finally
+    FLock.Leave;
+  end;
 end;
 
 procedure TPremissionWorker.ApplyTree(Client: TFTPClient; const Path: string; Depth: Integer);
@@ -371,6 +432,8 @@ var
   Entry: TFileEntry;
   Child, Err: string;
 begin
+  if IsCancelled then
+    Exit;
   if Depth > 64 then
   begin
     FErrors.Add(Path + '  -  Folder nesting is too deep.');
@@ -382,6 +445,8 @@ begin
     begin
       for I := 0 to Entries.Count - 1 do
       begin
+        if IsCancelled then
+          Break;
         Entry := TFileEntry(Entries[I]);
         if (Entry.Name = '') or (Entry.Name = '.') or (Entry.Name = '..') then
           Continue;
@@ -399,6 +464,8 @@ begin
       TObject(Entries[I]).Free;
     Entries.Free;
   end;
+  if IsCancelled then
+    Exit;
   ApplyOne(Client, Path);
 end;
 
@@ -412,12 +479,15 @@ begin
   try
     try
       Client := TFTPClient.Create(FSite);
+      Client.TimeoutMs := 30000;
       if not Client.Connect then
         FErrors.Add('Could not connect to the server: ' + Trim(Client.LastError))
-      else
+      else if not IsCancelled then
       begin
         for I := 0 to FTargets.Count - 1 do
         begin
+          if IsCancelled then
+            Break;
           Target := TRemoteTarget(FTargets[I]);
           try
             if Target.IsDirectory and FRecursive then
@@ -822,6 +892,13 @@ begin
   FWaitMessage.Font.Name := UiFontName;
   FWaitMessage.Font.Size := Round(10.5 * GuiScale);
   FWaitMessage.Font.Color := P.TextMuted;
+
+  FWaitCancelBtn := TFlatButton.Create(Self);
+  FWaitCancelBtn.Parent := FWaitCard;
+  FWaitCancelBtn.Caption := 'Cancel';
+  FWaitCancelBtn.ButtonStyle := fbsSecondary;
+  FWaitCancelBtn.OnClick := @CancelWaitClicked;
+  FWaitCancelBtn.Visible := False;
 end;
 
 procedure TPowerFTPMainForm.ApplyTheme;
@@ -881,6 +958,8 @@ begin
     FWaitMessage.Font.Size := Round(10.5 * GuiScale);
     FWaitMessage.Font.Color := P.TextMuted;
   end;
+  if FWaitCancelBtn <> nil then
+    FWaitCancelBtn.ApplyTheme;
   if FProgress <> nil then FProgress.ApplyTheme;
   if FLogo <> nil then FLogo.ApplyTheme;
   if FThemeSeg <> nil then
@@ -1101,13 +1180,18 @@ end;
 
 procedure TPowerFTPMainForm.LayoutWaitCard;
 var
-  Pad, W, H: Integer;
+  Pad, W, H, MsgH: Integer;
+  HasCancel: Boolean;
 begin
   if FWaitCard = nil then
     Exit;
   Pad := Px(16);
   W := Px(400);
-  H := Px(132);
+  HasCancel := (FWaitCancelBtn <> nil) and FWaitCancelBtn.Visible;
+  if HasCancel then
+    H := Px(172)
+  else
+    H := Px(132);
   if W > ClientWidth - Pad * 2 then
     W := Max(Px(240), ClientWidth - Pad * 2);
   if H > ClientHeight - Pad * 2 then
@@ -1115,8 +1199,16 @@ begin
   FWaitCard.SetBounds((ClientWidth - W) div 2, (ClientHeight - H) div 2, W, H);
   if FWaitTitle <> nil then
     FWaitTitle.SetBounds(Px(18), Px(18), W - Px(36), Px(28));
+  if HasCancel then
+    MsgH := H - Px(108)
+  else
+    MsgH := H - Px(64);
+  if MsgH < Px(28) then
+    MsgH := Px(28);
   if FWaitMessage <> nil then
-    FWaitMessage.SetBounds(Px(18), Px(54), W - Px(36), H - Px(64));
+    FWaitMessage.SetBounds(Px(18), Px(54), W - Px(36), MsgH);
+  if FWaitCancelBtn <> nil then
+    FWaitCancelBtn.SetBounds(W - Px(18) - Px(96), H - Px(18) - Px(32), Px(96), Px(32));
 end;
 
 function TPowerFTPMainForm.StatusToneColor(ATone: TStatusTone): TColor;
@@ -1223,21 +1315,45 @@ begin
     RefreshStatusLabel;
 end;
 
-procedure TPowerFTPMainForm.BeginOperation(const AMessage: string);
+procedure TPowerFTPMainForm.SetWaitMessage(const AMessage: string);
 begin
-  if FOperationBusy then
-    Exit;
-  FOperationBusy := True;
   FBaseStatusText := AMessage;
   FBaseStatusTone := stBusy;
   if FStatusLabel <> nil then
   begin
     FStatusLabel.Caption := AMessage;
     FStatusLabel.Font.Color := StatusToneColor(stBusy);
-    FStatusLabel.Repaint;
   end;
   if FWaitMessage <> nil then
     FWaitMessage.Caption := AMessage;
+end;
+
+function TPowerFTPMainForm.OperationElapsedText: string;
+var
+  TotalSeconds: Integer;
+begin
+  TotalSeconds := Round((Now - FOperationStartedAt) * SecsPerDay);
+  if TotalSeconds < 0 then
+    TotalSeconds := 0;
+  Result := IntToStr(TotalSeconds div 60) + ':' + Format('%.2d', [TotalSeconds mod 60]);
+end;
+
+procedure TPowerFTPMainForm.BeginOperation(const AMessage: string; ACanCancel: Boolean);
+begin
+  if FOperationBusy then
+    Exit;
+  FOperationBusy := True;
+  FOperationStartedAt := Now;
+  FRemoteKeepAliveAt := Now - (25 / SecsPerDay);
+  FRemotePingFailed := False;
+  SetWaitMessage(AMessage);
+  if FWaitCancelBtn <> nil then
+  begin
+    FWaitCancelBtn.Visible := ACanCancel;
+    FWaitCancelBtn.Enabled := ACanCancel;
+  end;
+  if FStatusLabel <> nil then
+    FStatusLabel.Repaint;
   if FWaitCard <> nil then
   begin
     LayoutWaitCard;
@@ -1254,12 +1370,118 @@ begin
   if not FOperationBusy then
     Exit;
   FOperationBusy := False;
+  if FWaitCancelBtn <> nil then
+    FWaitCancelBtn.Visible := False;
   if FWaitCard <> nil then
     FWaitCard.Visible := False;
   UnlockUiAfterOperation;
   Screen.Cursor := crDefault;
   if FStatusLabel <> nil then
     FStatusLabel.Repaint;
+end;
+
+procedure TPowerFTPMainForm.UpdatePermissionProgress(AWorker: TThread);
+var
+  Worker: TPremissionWorker;
+  Processed: Integer;
+  Cancelled: Boolean;
+  Msg: string;
+begin
+  if AWorker = nil then
+    Exit;
+  Worker := TPremissionWorker(AWorker);
+  Worker.GetProgress(Processed, Cancelled);
+  if Cancelled then
+    Msg := 'Cancelling... waiting for the current server command. Please wait.'
+  else if Worker.Recursive then
+    Msg := 'Setting permissions (recursive)... ' + IntToStr(Processed) +
+      ' processed (' + OperationElapsedText + ').'
+  else
+    Msg := 'Setting permissions... ' + IntToStr(Processed) +
+      ' processed (' + OperationElapsedText + ').';
+  SetWaitMessage(Msg);
+end;
+
+procedure TPowerFTPMainForm.CancelWaitClicked(Sender: TObject);
+var
+  Worker: TPremissionWorker;
+begin
+  if FPermissionThread = nil then
+    Exit;
+  Worker := TPremissionWorker(FPermissionThread);
+  if Worker.Finished then
+    Exit;
+  Worker.RequestCancel;
+  if FWaitCancelBtn <> nil then
+    FWaitCancelBtn.Enabled := False;
+  SetWaitMessage('Cancelling... waiting for the current server command. Please wait.');
+end;
+
+procedure TPowerFTPMainForm.KeepRemoteConnectionAlive;
+begin
+  if (not FConnected) or (FRemoteClient = nil) or FRemotePingFailed then
+    Exit;
+  if (Now - FRemoteKeepAliveAt) * SecsPerDay < 20 then
+    Exit;
+  FRemoteKeepAliveAt := Now;
+  if not FRemoteClient.NoOp then
+    FRemotePingFailed := True;
+end;
+
+function TPowerFTPMainForm.ReconnectRemoteClient: Boolean;
+var
+  Site: TSiteProfile;
+  Client: TFTPClient;
+begin
+  Result := False;
+  if (not FConnected) or (FConnectedSite = nil) then
+    Exit;
+  Site := FConnectedSite.Clone;
+  Client := nil;
+  try
+    Client := TFTPClient.Create(Site);
+    Client.TimeoutMs := 30000;
+    try
+      Result := Client.Connect;
+    except
+      Result := False;
+    end;
+    if not Result then
+      Exit;
+    if FRemoteClient <> nil then
+    begin
+      try
+        FRemoteClient.Disconnect;
+      except
+      end;
+      FreeAndNil(FRemoteClient);
+    end;
+    FRemoteClient := Client;
+    Client := nil;
+    FRemoteKeepAliveAt := Now;
+    FRemotePingFailed := False;
+    Result := True;
+  finally
+    Client.Free;
+    Site.Free;
+  end;
+end;
+
+procedure TPowerFTPMainForm.RefreshRemoteAfterOperation;
+begin
+  if not (FConnected and (FRemoteClient <> nil)) then
+    Exit;
+  if FRemotePingFailed then
+  begin
+    FRemotePingFailed := False;
+    if not ReconnectRemoteClient then
+    begin
+      ShowErrorDialog('Could not reconnect',
+        'The background operation finished, but the remote folder connection could not be restored. Reconnect and try again.');
+      Exit;
+    end;
+  end;
+  LoadRemote(FRemotePath, False, False);
 end;
 
 procedure TPowerFTPMainForm.LockUiForOperation;
@@ -1345,8 +1567,7 @@ begin
     end
     else
     begin
-      if FConnected and (FRemoteClient <> nil) then
-        LoadRemote(FRemotePath, False, False);
+      RefreshRemoteAfterOperation;
       if FRemotePane.Visible then
         FRemotePane.FocusList;
       ErrorTitle := 'Could not delete every remote item';
@@ -1369,7 +1590,7 @@ procedure TPowerFTPMainForm.StartPermissionWorker(AWorker: TThread; const AMessa
 begin
   if AWorker = nil then
     Exit;
-  BeginOperation(AMessage);
+  BeginOperation(AMessage, True);
   FPermissionThread := AWorker;
   try
     AWorker.Start;
@@ -1386,24 +1607,39 @@ var
   Worker: TPremissionWorker;
   Errors: TStringList;
   ChangedCount: Integer;
+  Processed: Integer;
+  Cancelled: Boolean;
 begin
   if FPermissionThread = nil then
     Exit;
   Worker := TPremissionWorker(FPermissionThread);
   if not Worker.Finished then
+  begin
+    UpdatePermissionProgress(FPermissionThread);
     Exit;
+  end;
   FPermissionThread := nil;
   Worker.WaitFor;
   ChangedCount := Worker.ChangedCount;
+  Worker.GetProgress(Processed, Cancelled);
   Errors := Worker.TakeErrors;
   Worker.Free;
   EndOperation;
   try
-    if FConnected and (FRemoteClient <> nil) then
-      LoadRemote(FRemotePath, False, False);
+    RefreshRemoteAfterOperation;
     if FRemotePane.Visible then
       FRemotePane.FocusList;
-    if Errors.Count > 0 then
+    if Cancelled then
+    begin
+      if Processed = 0 then
+        SetStatus('Permission change cancelled.', stNormal)
+      else if Processed = 1 then
+        SetStatus('Permission change cancelled after processing 1 remote item.', stNormal)
+      else
+        SetStatus('Permission change cancelled after processing ' + IntToStr(Processed) +
+          ' remote items.', stNormal);
+    end
+    else if Errors.Count > 0 then
     begin
       ShowErrorDialog('Could not change every permission', PermissionFailureText(Errors));
       SetStatus('Some permissions could not be changed.', stError);
@@ -3086,6 +3322,7 @@ begin
     Exit;
   if FOperationBusy then
   begin
+    KeepRemoteConnectionAlive;
     if FPermissionThread <> nil then
       CheckPermissionsFinished
     else

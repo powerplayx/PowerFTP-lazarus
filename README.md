@@ -38,7 +38,8 @@ Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
   failures are reported without stopping the rest.
 - **Remote permissions** — set an octal permission mode on checked or highlighted remote files
   and folders. When folders are selected, an option also updates every file and folder inside
-  them. Uses `SITE CHMOD`; the built-in server supports it on Unix.
+  them. Recursive runs show live progress and can be cancelled. Uses `SITE CHMOD`; the built-in
+  server supports it on Unix.
 - **Name filter** in each pane, with matched/total counts and actions restricted to visible rows.
   `*` and `?` wildcards are supported (e.g. `*.txt`; `*.*` matches every name). After filtering,
   Ctrl+A or the right-click menu's Select all matching checks the visible matches. Sorting,
@@ -110,8 +111,8 @@ override either. To package an existing `dist\PowerFTP.exe` without recompiling:
 build-msi.bat -SkipBuild -WixDir "C:\Program Files (x86)\WiX Toolset v3.14\bin"
 ```
 
-The result is `dist\PowerFTP-1.07-win64.msi`. Installation requires elevation. This build reports
-version 1.07 (0.93 + build 14/100). The upstream feature baseline remains v0.9.3. Neither the
+The result is `dist\PowerFTP-1.08-win64.msi`. Installation requires elevation. This build reports
+version 1.08 (0.93 + build 15/100). The upstream feature baseline remains v0.9.3. Neither the
 executable nor the MSI is code-signed, so sign both with your own certificate before public
 distribution.
 
