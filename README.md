@@ -90,7 +90,8 @@ bundled OpenSSL DLLs into `dist` next to the executable.
 The WiX v3 project is `installer/PowerFTP.wxs`. It builds a per-machine MSI that always installs
 to `C:\Program Files\PowerFTP lazarus` (the folder is not selectable in the installer UI), adds
 Start Menu and Desktop shortcuts plus an uninstall entry, and includes the OpenSSL 3.5.10 x64
-runtime. To compile the Win64 executable and then build the installer:
+runtime. The build script rejects the MSI if its default folder is ever different. To compile the
+Win64 executable and then build the installer:
 
 ```bat
 build-msi.bat

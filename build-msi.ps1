@@ -41,6 +41,33 @@ function Resolve-WixDir([string]$Preferred) {
   throw 'WiX Toolset v3 was not found. Set WIX, pass -WixDir, or install WiX Toolset v3.14.'
 }
 
+function Assert-InstallFolder([string]$MsiPath) {
+  $installer = New-Object -ComObject WindowsInstaller.Installer
+  $database = $installer.OpenDatabase($MsiPath, 0)
+  $view = $database.OpenView('SELECT Directory, Directory_Parent, DefaultDir FROM Directory')
+  $view.Execute() | Out-Null
+  $found = $false
+  try {
+    while ($true) {
+      $record = $view.Fetch()
+      if ($null -eq $record) { break }
+      if (($record.StringData(1) -eq 'InstallFolder') -and
+          ($record.StringData(2) -eq 'ProgramFiles64Folder')) {
+        $longName = ($record.StringData(3) -split '\|')[-1]
+        if ($longName -eq 'PowerFTP lazarus') {
+          $found = $true
+        }
+      }
+    }
+  } finally {
+    $view.Close()
+  }
+  if (-not $found) {
+    Remove-Item -LiteralPath $MsiPath -Force -ErrorAction SilentlyContinue
+    throw 'The MSI default install folder is not C:\Program Files\PowerFTP lazarus\.'
+  }
+}
+
 if (-not $SkipBuild) {
   if (-not $LazarusDir) {
     if (Test-Path -LiteralPath 'C:\Lazarus\lazbuild.exe') {
@@ -115,6 +142,7 @@ try {
   if ($LASTEXITCODE -ne 0) {
     throw "light.exe failed with exit code $LASTEXITCODE."
   }
+  Assert-InstallFolder $msi
 } finally {
   Pop-Location
 }
