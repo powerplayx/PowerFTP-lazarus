@@ -4,9 +4,15 @@
 
 After every completed and verified update in this repository (source, docs, installer, build
 artifacts, or agent instructions), immediately commit it to `main` and push to `origin`.
-Do not wait for the user to ask for an upload. When the update changes the app version, create
-and push the matching `v<version>` tag as well. State the commit, branch, tag (if any), and
-that the working tree is clean in the final reply.
+Do not wait for the user to ask for an upload. When the update changes the app version:
+
+1. Create and push the matching `v<version>` tag.
+2. Create the GitHub Release for that tag with the release notes.
+3. Upload `dist\PowerFTP.exe` and `dist\PowerFTP-<version>-win64.msi` as release assets and
+   verify they are attached.
+
+State the commit, branch, tag, release asset URLs (if any), and that the working tree is clean
+in the final reply.
 
 ## PowerFTP Kotlin parity (required)
 
