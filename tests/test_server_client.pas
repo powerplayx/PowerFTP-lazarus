@@ -151,6 +151,16 @@ begin
             TlsTag + ' rename: ' + Err);
           Check(Client.RemoveFile('/incoming/renamed.bin', Err), TlsTag + ' remove file: ' + Err);
           Check(Client.RemoveDirectory('/incoming', Err), TlsTag + ' remove directory: ' + Err);
+          Check(Client.MakeDirectory('/rename-source', Err), TlsTag + ' make rename source: ' + Err);
+          Check(Client.UploadFile(LocalFile, '/rename-source/child.txt', nil, nil, Err),
+            TlsTag + ' upload rename source child: ' + Err);
+          Check(Client.RenameItem('/rename-source', '/rename-target', Err),
+            TlsTag + ' rename folder: ' + Err);
+          Check(FileExists(Root + '/rename-target/child.txt'),
+            TlsTag + ' renamed folder keeps its contents');
+          Check(not DirectoryExists(Root + '/rename-source'),
+            TlsTag + ' old folder name is gone after rename');
+          Check(Client.DeleteTree('/rename-target', Err), TlsTag + ' remove renamed folder: ' + Err);
           Check(Client.MakeDirectory('/tree', Err), TlsTag + ' make nested tree: ' + Err);
           Check(Client.MakeDirectory('/tree/sub', Err), TlsTag + ' make nested subfolder: ' + Err);
           Check(Client.MakeDirectory('/tree/sub/empty', Err), TlsTag + ' make empty nested folder: ' + Err);

@@ -3272,7 +3272,7 @@ begin
       Exit;
     end;
     OldPath := CombineRemotePath(FRemotePath, Entry.Name);
-    NewPath := CombineRemotePath(FRemotePath, Name);
+    NewPath := CombineRemotePath(FRemotePath, NewName);
     Screen.Cursor := crHourGlass;
     try
       if not FRemoteClient.RenameItem(OldPath, NewPath, Err) then

@@ -846,9 +846,16 @@ begin
 end;
 
 procedure TFilePane.ShowSelectionMenu(Entry: TFileEntry; ScreenX, ScreenY: Integer);
+var
+  EnabledNow: Boolean;
 begin
   FMenuMode := 2;
   FMenu.ClearItems;
+  EnabledNow := FLocal or FConnected;
+  FMenu.AddItem('New folder', 206, '', False, EnabledNow);
+  FMenu.AddItem('Rename', 207, '', False, EnabledNow);
+  FMenu.AddItem('Delete', 208, '', False, EnabledNow);
+  FMenu.AddSeparator;
   if Trim(FFilterText) <> '' then
     FMenu.AddItem('Select all matching', 201, 'Ctrl+A')
   else
@@ -898,6 +905,9 @@ begin
       203: FList.ReverseSelection;
       204: ListTreeRequest;
       205: ListPropertiesRequest;
+      206: NewClicked(nil);
+      207: RenameClicked(nil);
+      208: DeleteClicked(nil);
     end;
     Exit;
   end;

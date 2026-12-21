@@ -1553,6 +1553,8 @@ begin
   end;
   if DirectoryExists(OldLocal) then
     ResolveLocalSafe(FRenameFrom, True, OldLocal);
+  OldLocal := ExcludeTrailingPathDelimiter(OldLocal);
+  Local := ExcludeTrailingPathDelimiter(Local);
   if not FileExists(OldLocal) and not DirectoryExists(OldLocal) then
   begin
     Reply(550, 'The source no longer exists.');
