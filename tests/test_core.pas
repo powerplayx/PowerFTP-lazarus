@@ -365,6 +365,38 @@ begin
   end;
 end;
 
+procedure TestDuplicateNames;
+var
+  Existing: TStringList;
+begin
+  Existing := TStringList.Create;
+  try
+    Existing.Add('report.pdf');
+    CheckEqualText('report - Copy.pdf',
+      MakeDuplicateName('report.pdf', False, Existing), 'duplicate free file name');
+    Existing.Add('report - Copy.pdf');
+    CheckEqualText('report - Copy (2).pdf',
+      MakeDuplicateName('report.pdf', False, Existing), 'duplicate numbered file name');
+    Existing.Clear;
+    Existing.Add('photos');
+    CheckEqualText('photos - Copy',
+      MakeDuplicateName('photos', True, Existing), 'duplicate folder name');
+    Existing.Add('photos - Copy');
+    CheckEqualText('photos - Copy (2)',
+      MakeDuplicateName('photos', True, Existing), 'duplicate numbered folder name');
+    Existing.Clear;
+    Existing.Add('.env');
+    CheckEqualText('.env - Copy',
+      MakeDuplicateName('.env', False, Existing), 'duplicate dotfile name');
+    Existing.Clear;
+    Existing.Add('archive.tar.gz');
+    CheckEqualText('archive.tar - Copy.gz',
+      MakeDuplicateName('archive.tar.gz', False, Existing), 'duplicate keeps last extension');
+  finally
+    Existing.Free;
+  end;
+end;
+
 begin
   WorkDir := '/tmp/powerftp-core-tests-' + IntToStr(GetProcessID);
   if DirectoryExists(WorkDir) then
@@ -379,6 +411,7 @@ begin
     TestCrypto;
     TestStorage;
     TestFileOps;
+    TestDuplicateNames;
     if Failures = 0 then
       Writeln('core tests passed')
     else

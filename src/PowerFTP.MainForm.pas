@@ -39,6 +39,7 @@ type
     FPropertiesReturnTone: TStatusTone;
     FDeleteThread: TThread;
     FPermissionThread: TThread;
+    FDuplicateThread: TThread;
     FServerForm: TServerForm;
     FTimer: TTimer;
     FSiteMenu, FPanesMenu: TMenuPopup;
@@ -81,6 +82,7 @@ type
     function OperationElapsedText: string;
     procedure UpdatePermissionProgress(AWorker: TThread);
     procedure UpdateDeleteProgress(AWorker: TThread);
+    procedure UpdateDuplicateProgress(AWorker: TThread);
     procedure UpdatePropertiesProgress(AWorker: TThread);
     procedure CancelWaitClicked(Sender: TObject);
     function ReconnectRemoteClient: Boolean;
@@ -89,6 +91,9 @@ type
     procedure UnlockUiAfterOperation;
     procedure StartDeleteWorker(AWorker: TThread; const AMessage: string);
     procedure CheckDeleteFinished;
+    procedure StartDuplicateWorker(AWorker: TThread; const AMessage: string;
+      ACanCancel: Boolean);
+    procedure CheckDuplicateFinished;
     procedure StartPermissionWorker(AWorker: TThread; const AMessage: string);
     procedure CheckPermissionsFinished;
     procedure StartPropertiesWorker(AWorker: TThread; const AMessage: string);
@@ -125,6 +130,7 @@ type
     procedure PaneRefresh(Sender: TObject);
     procedure PaneNewFolder(Sender: TObject);
     procedure PaneRename(Sender: TObject);
+    procedure PaneDuplicate(Sender: TObject);
     procedure PaneDelete(Sender: TObject);
     procedure PanePermissions(Sender: TObject);
     procedure PaneProperties(Sender: TObject);
@@ -137,6 +143,8 @@ type
     procedure RemoteNewFolder;
     procedure LocalRename;
     procedure RemoteRename;
+    procedure LocalDuplicate;
+    procedure RemoteDuplicate;
     procedure LocalDelete;
     procedure RemoteDelete;
     procedure LocalProperties;
@@ -220,6 +228,38 @@ type
     procedure RequestCancel;
     procedure GetProgress(out AProcessed: Integer; out ACancelled: Boolean);
     property IsLocal: Boolean read FIsLocal;
+  end;
+
+  TDuplicateWorker = class(TThread)
+  private
+    FIsLocal: Boolean;
+    FIsDirectory: Boolean;
+    FSourcePath, FTargetPath: string;
+    FSite: TSiteProfile;
+    FErrors: TStringList;
+    FLock: TCriticalSection;
+    FProgressCount: Integer;
+    FCancelRequested: Boolean;
+    function IsCancelled: Boolean;
+    procedure ItemDone;
+    function TempFilePath: string;
+    function CopyRemoteFile(Client: TFTPClient; const ASource, ATarget: string): Boolean;
+    function CopyRemoteFolder(Client: TFTPClient; const ASourceDir, ATargetDir: string;
+      ADepth: Integer): Boolean;
+  protected
+    procedure Execute; override;
+  public
+    constructor CreateLocal(const ASource, ATarget: string; AIsDirectory: Boolean);
+    constructor CreateRemote(const ASite: TSiteProfile; const ASource, ATarget: string;
+      AIsDirectory: Boolean);
+    destructor Destroy; override;
+    function TakeErrors: TStringList;
+    procedure RequestCancel;
+    procedure GetProgress(out AProcessed: Integer; out ACancelled: Boolean);
+    property IsLocal: Boolean read FIsLocal;
+    property IsDirectory: Boolean read FIsDirectory;
+    property SourcePath: string read FSourcePath;
+    property TargetPath: string read FTargetPath;
   end;
 
 constructor TDeleteWorker.CreateLocal(APaths: TStrings);
@@ -383,6 +423,274 @@ begin
     if Client <> nil then
     begin
       Client.Disconnect;
+      Client.Free;
+    end;
+  end;
+end;
+
+constructor TDuplicateWorker.CreateLocal(const ASource, ATarget: string; AIsDirectory: Boolean);
+begin
+  inherited Create(True);
+  FreeOnTerminate := False;
+  FIsLocal := True;
+  FIsDirectory := AIsDirectory;
+  FSourcePath := ASource;
+  FTargetPath := ATarget;
+  FSite := nil;
+  FErrors := TStringList.Create;
+  FLock := TCriticalSection.Create;
+  FProgressCount := 0;
+  FCancelRequested := False;
+end;
+
+constructor TDuplicateWorker.CreateRemote(const ASite: TSiteProfile;
+  const ASource, ATarget: string; AIsDirectory: Boolean);
+begin
+  inherited Create(True);
+  FreeOnTerminate := False;
+  FIsLocal := False;
+  FIsDirectory := AIsDirectory;
+  FSourcePath := ASource;
+  FTargetPath := ATarget;
+  FSite := ASite.Clone;
+  FErrors := TStringList.Create;
+  FLock := TCriticalSection.Create;
+  FProgressCount := 0;
+  FCancelRequested := False;
+end;
+
+destructor TDuplicateWorker.Destroy;
+begin
+  FSite.Free;
+  FErrors.Free;
+  FLock.Free;
+  inherited Destroy;
+end;
+
+function TDuplicateWorker.TakeErrors: TStringList;
+begin
+  Result := FErrors;
+  FErrors := nil;
+end;
+
+function TDuplicateWorker.IsCancelled: Boolean;
+begin
+  FLock.Enter;
+  try
+    Result := FCancelRequested;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TDuplicateWorker.ItemDone;
+begin
+  FLock.Enter;
+  try
+    Inc(FProgressCount);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TDuplicateWorker.RequestCancel;
+begin
+  FLock.Enter;
+  try
+    FCancelRequested := True;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TDuplicateWorker.GetProgress(out AProcessed: Integer; out ACancelled: Boolean);
+begin
+  FLock.Enter;
+  try
+    AProcessed := FProgressCount;
+    ACancelled := FCancelRequested;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TDuplicateWorker.TempFilePath: string;
+var
+  Dir: string;
+begin
+  Dir := GetEnvironmentVariable('TEMP');
+  if Dir = '' then
+    Dir := GetEnvironmentVariable('TMP');
+  if Dir = '' then
+    Dir := GetEnvironmentVariable('TMPDIR');
+  if Dir = '' then
+    Dir := '.';
+  Result := IncludeTrailingPathDelimiter(Dir) + 'powerftp-duplicate-' + SiteId + '.tmp';
+end;
+
+function TDuplicateWorker.CopyRemoteFile(Client: TFTPClient; const ASource,
+  ATarget: string): Boolean;
+var
+  TempFile, Err: string;
+begin
+  Result := False;
+  TempFile := TempFilePath;
+  try
+    if not Client.DownloadFile(ASource, TempFile, nil, @IsCancelled, Err) then
+    begin
+      if not IsCancelled then
+        FErrors.Add(ASource + '  -  ' + Trim(Err));
+      Exit;
+    end;
+    if IsCancelled then
+      Exit;
+    if not Client.UploadFile(TempFile, ATarget, nil, @IsCancelled, Err) then
+    begin
+      if not IsCancelled then
+        FErrors.Add(ATarget + '  -  ' + Trim(Err));
+      Exit;
+    end;
+    if IsCancelled then
+      Exit;
+    ItemDone;
+    Result := True;
+  finally
+    if FileExists(TempFile) then
+      DeleteFile(TempFile);
+  end;
+end;
+
+function TDuplicateWorker.CopyRemoteFolder(Client: TFTPClient; const ASourceDir,
+  ATargetDir: string; ADepth: Integer): Boolean;
+var
+  Entries: TList;
+  I: Integer;
+  E: TFileEntry;
+  SrcChild, DstChild, Err: string;
+begin
+  Result := False;
+  if IsCancelled then
+    Exit;
+  if ADepth > 64 then
+  begin
+    FErrors.Add(ASourceDir + '  -  Folder nesting is too deep.');
+    Exit;
+  end;
+  if not Client.MakeDirectory(ATargetDir, Err) then
+  begin
+    if not IsCancelled then
+      FErrors.Add(ATargetDir + '  -  ' + Trim(Err));
+    Exit;
+  end;
+  ItemDone;
+  Entries := TList.Create;
+  try
+    if not Client.ListDirectory(ASourceDir, Entries, Err) then
+    begin
+      if not IsCancelled then
+        FErrors.Add(ASourceDir + '  -  ' + Trim(Err));
+      Exit;
+    end;
+    for I := 0 to Entries.Count - 1 do
+    begin
+      if IsCancelled then
+        Exit;
+      E := TFileEntry(Entries[I]);
+      if (E.Name = '.') or (E.Name = '..') then
+        Continue;
+      if E.IsDirectory then
+      begin
+        SrcChild := CombineRemoteDirectory(ASourceDir, E.Name);
+        DstChild := CombineRemoteDirectory(ATargetDir, E.Name);
+        if not CopyRemoteFolder(Client, SrcChild, DstChild, ADepth + 1) then
+          Exit;
+      end
+      else
+      begin
+        SrcChild := CombineRemotePath(ASourceDir, E.Name);
+        DstChild := CombineRemotePath(ATargetDir, E.Name);
+        if not CopyRemoteFile(Client, SrcChild, DstChild) then
+          Exit;
+      end;
+    end;
+    Result := True;
+  finally
+    for I := 0 to Entries.Count - 1 do
+      TObject(Entries[I]).Free;
+    Entries.Free;
+  end;
+end;
+
+procedure TDuplicateWorker.Execute;
+var
+  Client: TFTPClient;
+  Ok: Boolean;
+  CleanupErr: string;
+begin
+  if FIsLocal then
+  begin
+    Ok := False;
+    try
+      Ok := CopyLocalPath(FSourcePath, FTargetPath, FErrors);
+    except
+      on E: Exception do
+      begin
+        Ok := False;
+        FErrors.Add(E.Message);
+      end;
+    end;
+    if not Ok then
+    begin
+      if FErrors.Count = 0 then
+        FErrors.Add('Could not duplicate ' + FSourcePath + '.');
+      try
+        DeleteLocalPath(FTargetPath, nil);
+      except
+      end;
+    end
+    else
+      ItemDone;
+    Exit;
+  end;
+  Client := nil;
+  try
+    try
+      if IsCancelled then
+        Exit;
+      Client := TFTPClient.Create(FSite);
+      Client.TimeoutMs := 30000;
+      if not Client.Connect then
+      begin
+        if not IsCancelled then
+          FErrors.Add(FSourcePath + '  -  ' + Trim(Client.LastError));
+        Exit;
+      end;
+      if FIsDirectory then
+        Ok := CopyRemoteFolder(Client, FSourcePath, FTargetPath, 0)
+      else
+        Ok := CopyRemoteFile(Client, FSourcePath, FTargetPath);
+      if not Ok then
+      begin
+        try
+          if FIsDirectory then
+            Client.DeleteTree(FTargetPath, CleanupErr)
+          else
+            Client.RemoveFile(FTargetPath, CleanupErr);
+        except
+        end;
+      end;
+    except
+      on E: Exception do
+        if not IsCancelled then
+          FErrors.Add(E.Message);
+    end;
+  finally
+    if Client <> nil then
+    begin
+      try
+        Client.Disconnect;
+      except
+      end;
       Client.Free;
     end;
   end;
@@ -1034,6 +1342,7 @@ begin
   FDeleteThread := nil;
   FPermissionThread := nil;
   FPropertiesThread := nil;
+  FDuplicateThread := nil;
   FStorage := TStorage.Create;
   LastErr := FStorage.LastError;
   HadSettings := FileExists(FStorage.SettingsFilePath);
@@ -1158,6 +1467,12 @@ begin
     FPropertiesThread.Free;
     FPropertiesThread := nil;
   end;
+  if FDuplicateThread <> nil then
+  begin
+    FDuplicateThread.WaitFor;
+    FDuplicateThread.Free;
+    FDuplicateThread := nil;
+  end;
   if FServerForm <> nil then
     FreeAndNil(FServerForm);
   DisconnectCurrent;
@@ -1278,6 +1593,7 @@ begin
   FLocalPane.OnRefreshRequest := @PaneRefresh;
   FLocalPane.OnNewFolderRequest := @PaneNewFolder;
   FLocalPane.OnRenameRequest := @PaneRename;
+  FLocalPane.OnDuplicateRequest := @PaneDuplicate;
   FLocalPane.OnDeleteRequest := @PaneDelete;
   FLocalPane.OnPropertiesRequest := @PaneProperties;
   FLocalPane.OnActivateEntry := @PaneActivate;
@@ -1291,6 +1607,7 @@ begin
   FRemotePane.OnRefreshRequest := @PaneRefresh;
   FRemotePane.OnNewFolderRequest := @PaneNewFolder;
   FRemotePane.OnRenameRequest := @PaneRename;
+  FRemotePane.OnDuplicateRequest := @PaneDuplicate;
   FRemotePane.OnDeleteRequest := @PaneDelete;
   FRemotePane.OnPermissionRequest := @PanePermissions;
   FRemotePane.OnPropertiesRequest := @PaneProperties;
@@ -1948,6 +2265,34 @@ begin
   SetWaitMessage(Msg);
 end;
 
+procedure TPowerFTPMainForm.UpdateDuplicateProgress(AWorker: TThread);
+var
+  Worker: TDuplicateWorker;
+  Processed: Integer;
+  Cancelled: Boolean;
+  Msg: string;
+begin
+  if AWorker = nil then
+    Exit;
+  Worker := TDuplicateWorker(AWorker);
+  Worker.GetProgress(Processed, Cancelled);
+  if Cancelled then
+  begin
+    if Worker.IsLocal then
+      Msg := 'Cancelling... Please wait.'
+    else
+      Msg := 'Cancelling... waiting for the current server command. Please wait.';
+  end
+  else if Worker.IsLocal then
+    Msg := 'Duplicating local item... (' + OperationElapsedText + ').'
+  else if Processed = 1 then
+    Msg := 'Duplicating remote item... 1 item copied (' + OperationElapsedText + ').'
+  else
+    Msg := 'Duplicating remote item... ' + IntToStr(Processed) +
+      ' items copied (' + OperationElapsedText + ').';
+  SetWaitMessage(Msg);
+end;
+
 procedure TPowerFTPMainForm.UpdatePropertiesProgress(AWorker: TThread);
 var
   Worker: TPropertiesWorker;
@@ -1976,6 +2321,7 @@ procedure TPowerFTPMainForm.CancelWaitClicked(Sender: TObject);
 var
   PermissionWorker: TPremissionWorker;
   DeleteWorker: TDeleteWorker;
+  DuplicateWorker: TDuplicateWorker;
   PropertiesWorker: TPropertiesWorker;
 begin
   if FPermissionThread <> nil then
@@ -1998,6 +2344,20 @@ begin
     if FWaitCancelBtn <> nil then
       FWaitCancelBtn.Enabled := False;
     if DeleteWorker.IsLocal then
+      SetWaitMessage('Cancelling... Please wait.')
+    else
+      SetWaitMessage('Cancelling... waiting for the current server command. Please wait.');
+    Exit;
+  end;
+  if FDuplicateThread <> nil then
+  begin
+    DuplicateWorker := TDuplicateWorker(FDuplicateThread);
+    if DuplicateWorker.Finished then
+      Exit;
+    DuplicateWorker.RequestCancel;
+    if FWaitCancelBtn <> nil then
+      FWaitCancelBtn.Enabled := False;
+    if DuplicateWorker.IsLocal then
       SetWaitMessage('Cancelling... Please wait.')
     else
       SetWaitMessage('Cancelling... waiting for the current server command. Please wait.');
@@ -2183,6 +2543,80 @@ begin
     end
     else
       SetStatus(SuccessStatus, stSuccess);
+  finally
+    Errors.Free;
+  end;
+end;
+
+procedure TPowerFTPMainForm.StartDuplicateWorker(AWorker: TThread;
+  const AMessage: string; ACanCancel: Boolean);
+begin
+  if AWorker = nil then
+    Exit;
+  BeginOperation(AMessage, ACanCancel);
+  FDuplicateThread := AWorker;
+  try
+    AWorker.Start;
+  except
+    FDuplicateThread := nil;
+    AWorker.Free;
+    EndOperation;
+    raise;
+  end;
+end;
+
+procedure TPowerFTPMainForm.CheckDuplicateFinished;
+var
+  Worker: TDuplicateWorker;
+  Errors: TStringList;
+  WasLocal: Boolean;
+  Processed: Integer;
+  Cancelled: Boolean;
+  TargetName: string;
+begin
+  if FDuplicateThread = nil then
+    Exit;
+  Worker := TDuplicateWorker(FDuplicateThread);
+  if not Worker.Finished then
+  begin
+    UpdateDuplicateProgress(FDuplicateThread);
+    Exit;
+  end;
+  FDuplicateThread := nil;
+  Worker.WaitFor;
+  WasLocal := Worker.IsLocal;
+  Worker.GetProgress(Processed, Cancelled);
+  Errors := Worker.TakeErrors;
+  TargetName := ExtractFileName(ExcludeTrailingPathDelimiter(Worker.TargetPath));
+  Worker.Free;
+  EndOperation;
+  try
+    if WasLocal then
+    begin
+      LoadLocal(FLocalPath, False, False, False);
+      if FLocalPane.Visible then
+        FLocalPane.FocusList;
+    end
+    else
+    begin
+      LoadRemote(FRemotePath, False, False);
+      if FRemotePane.Visible then
+        FRemotePane.FocusList;
+    end;
+    if Cancelled then
+      SetStatus('Duplication cancelled.', stNormal)
+    else if Errors.Count > 0 then
+    begin
+      if Errors.Count = 1 then
+        ShowErrorDialog('Could not duplicate item', Errors[0])
+      else
+        ShowErrorDialog('Could not duplicate item',
+          Errors[0] + LineEnding + LineEnding + '... and ' +
+          IntToStr(Errors.Count - 1) + ' more error(s).');
+      SetStatus('Could not duplicate the item.', stError);
+    end
+    else
+      SetStatus('Duplicated item as "' + TargetName + '".', stSuccess);
   finally
     Errors.Free;
   end;
@@ -2949,6 +3383,14 @@ begin
     RemoteRename;
 end;
 
+procedure TPowerFTPMainForm.PaneDuplicate(Sender: TObject);
+begin
+  if TFilePane(Sender).LocalMode then
+    LocalDuplicate
+  else
+    RemoteDuplicate;
+end;
+
 procedure TPowerFTPMainForm.PaneDelete(Sender: TObject);
 begin
   if TFilePane(Sender).LocalMode then
@@ -3287,6 +3729,76 @@ begin
     LoadRemote(FRemotePath, False, False);
   finally
     Entries.Free;
+  end;
+end;
+
+procedure TPowerFTPMainForm.LocalDuplicate;
+var
+  Entry: TFileEntry;
+  Names: TStringList;
+  NewName, SourcePath, TargetPath: string;
+  Worker: TDuplicateWorker;
+begin
+  if not FLocalPane.SingleItemTarget(Entry) then
+  begin
+    SetStatus('Select or highlight a single local item to duplicate.', stNormal);
+    Exit;
+  end;
+  Names := TStringList.Create;
+  try
+    FLocalPane.GetAllNames(Names);
+    NewName := MakeDuplicateName(Entry.Name, Entry.IsDirectory, Names);
+    SourcePath := IncludeTrailingPathDelimiter(FLocalPath) + Entry.Name;
+    TargetPath := IncludeTrailingPathDelimiter(FLocalPath) + NewName;
+    while FileExists(TargetPath) or DirectoryExists(TargetPath) do
+    begin
+      Names.Add(NewName);
+      NewName := MakeDuplicateName(Entry.Name, Entry.IsDirectory, Names);
+      TargetPath := IncludeTrailingPathDelimiter(FLocalPath) + NewName;
+    end;
+    Worker := TDuplicateWorker.CreateLocal(SourcePath, TargetPath, Entry.IsDirectory);
+    StartDuplicateWorker(Worker, 'Duplicating "' + Entry.Name + '"...', False);
+  finally
+    Names.Free;
+  end;
+end;
+
+procedure TPowerFTPMainForm.RemoteDuplicate;
+var
+  Entry: TFileEntry;
+  Names: TStringList;
+  NewName, SourcePath, TargetPath: string;
+  Worker: TDuplicateWorker;
+begin
+  if not FConnected or (FConnectedSite = nil) then
+  begin
+    SetStatus('Not connected.', stError);
+    Exit;
+  end;
+  if not FRemotePane.SingleItemTarget(Entry) then
+  begin
+    SetStatus('Select or highlight a single remote item to duplicate.', stNormal);
+    Exit;
+  end;
+  Names := TStringList.Create;
+  try
+    FRemotePane.GetAllNames(Names);
+    NewName := MakeDuplicateName(Entry.Name, Entry.IsDirectory, Names);
+    if Entry.IsDirectory then
+    begin
+      SourcePath := CombineRemoteDirectory(FRemotePath, Entry.Name);
+      TargetPath := CombineRemoteDirectory(FRemotePath, NewName);
+    end
+    else
+    begin
+      SourcePath := CombineRemotePath(FRemotePath, Entry.Name);
+      TargetPath := CombineRemotePath(FRemotePath, NewName);
+    end;
+    Worker := TDuplicateWorker.CreateRemote(FConnectedSite, SourcePath, TargetPath,
+      Entry.IsDirectory);
+    StartDuplicateWorker(Worker, 'Duplicating remote "' + Entry.Name + '"...', True);
+  finally
+    Names.Free;
   end;
 end;
 
@@ -4172,6 +4684,8 @@ begin
       CheckPermissionsFinished
     else if FPropertiesThread <> nil then
       CheckPropertiesFinished
+    else if FDuplicateThread <> nil then
+      CheckDuplicateFinished
     else
       CheckDeleteFinished;
     Exit;

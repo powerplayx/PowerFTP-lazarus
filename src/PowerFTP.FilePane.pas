@@ -43,6 +43,7 @@ type
     FOnRefreshRequest: TFilePaneNotifyEvent;
     FOnNewFolderRequest: TFilePaneNotifyEvent;
     FOnRenameRequest: TFilePaneNotifyEvent;
+    FOnDuplicateRequest: TFilePaneNotifyEvent;
     FOnDeleteRequest: TFilePaneNotifyEvent;
     FOnPermissionRequest: TFilePaneNotifyEvent;
     FOnActivateEntry: TFilePaneEntryEvent;
@@ -59,6 +60,7 @@ type
     procedure RefreshClicked(Sender: TObject);
     procedure NewClicked(Sender: TObject);
     procedure RenameClicked(Sender: TObject);
+    procedure DuplicateClicked(Sender: TObject);
     procedure DeleteClicked(Sender: TObject);
     procedure PermissionClicked(Sender: TObject);
     procedure ListItemActivate(Entry: TFileEntry);
@@ -98,6 +100,8 @@ type
     procedure ClearActionSelection;
     function HasActionSelection: Boolean;
     function SelectedEntry: TFileEntry;
+    function SingleItemTarget(out Entry: TFileEntry): Boolean;
+    procedure GetAllNames(ANames: TStrings);
     procedure SetTransferTargets(const ATargets: TStrings);
     property CurrentPath: string read FPath;
     property LocalMode: Boolean read FLocal;
@@ -109,6 +113,7 @@ type
     property OnRefreshRequest: TFilePaneNotifyEvent read FOnRefreshRequest write FOnRefreshRequest;
     property OnNewFolderRequest: TFilePaneNotifyEvent read FOnNewFolderRequest write FOnNewFolderRequest;
     property OnRenameRequest: TFilePaneNotifyEvent read FOnRenameRequest write FOnRenameRequest;
+    property OnDuplicateRequest: TFilePaneNotifyEvent read FOnDuplicateRequest write FOnDuplicateRequest;
     property OnDeleteRequest: TFilePaneNotifyEvent read FOnDeleteRequest write FOnDeleteRequest;
     property OnPermissionRequest: TFilePaneNotifyEvent read FOnPermissionRequest write FOnPermissionRequest;
     property OnActivateEntry: TFilePaneEntryEvent read FOnActivateEntry write FOnActivateEntry;
@@ -703,6 +708,33 @@ begin
     Result := 0;
 end;
 
+function TFilePane.SingleItemTarget(out Entry: TFileEntry): Boolean;
+var
+  Entries: TList;
+begin
+  Entry := nil;
+  Entries := TList.Create;
+  try
+    FList.GetActionEntries(Entries);
+    if Entries.Count = 1 then
+      Entry := TFileEntry(Entries[0]);
+  finally
+    Entries.Free;
+  end;
+  Result := Entry <> nil;
+end;
+
+procedure TFilePane.GetAllNames(ANames: TStrings);
+var
+  I: Integer;
+begin
+  if ANames = nil then
+    Exit;
+  ANames.Clear;
+  for I := 0 to FEntries.Count - 1 do
+    ANames.Add(TFileEntry(FEntries[I]).Name);
+end;
+
 function TFilePane.SelectedEntry: TFileEntry;
 begin
   Result := FList.SelectedEntry;
@@ -792,6 +824,12 @@ begin
     FOnRenameRequest(Self);
 end;
 
+procedure TFilePane.DuplicateClicked(Sender: TObject);
+begin
+  if Assigned(FOnDuplicateRequest) then
+    FOnDuplicateRequest(Self);
+end;
+
 procedure TFilePane.DeleteClicked(Sender: TObject);
 begin
   if Assigned(FOnDeleteRequest) then
@@ -847,13 +885,16 @@ end;
 
 procedure TFilePane.ShowSelectionMenu(Entry: TFileEntry; ScreenX, ScreenY: Integer);
 var
-  EnabledNow: Boolean;
+  EnabledNow, CanDuplicate: Boolean;
+  DupEntry: TFileEntry;
 begin
   FMenuMode := 2;
   FMenu.ClearItems;
   EnabledNow := FLocal or FConnected;
+  CanDuplicate := EnabledNow and SingleItemTarget(DupEntry);
   FMenu.AddItem('New folder', 206, '', False, EnabledNow);
   FMenu.AddItem('Rename', 207, '', False, EnabledNow);
+  FMenu.AddItem('Duplicate this', 209, '', False, CanDuplicate);
   FMenu.AddItem('Delete', 208, '', False, EnabledNow);
   FMenu.AddSeparator;
   if Trim(FFilterText) <> '' then
@@ -908,6 +949,7 @@ begin
       206: NewClicked(nil);
       207: RenameClicked(nil);
       208: DeleteClicked(nil);
+      209: DuplicateClicked(nil);
     end;
     Exit;
   end;

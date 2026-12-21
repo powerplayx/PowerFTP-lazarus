@@ -8,7 +8,7 @@ uses
   SysUtils, Classes, DateUtils;
 
 const
-  PowerFTPVersion = '1.17';
+  PowerFTPVersion = '1.18';
   PowerFTPAppName = 'PowerFTP';
 
   PaneLocal = 'local';
@@ -118,6 +118,8 @@ function PaneModeDisplayName(const Mode: string): string;
 
 function SiteId: string;
 function MakeUniqueName(const Desired: string; Existing: TStrings): string;
+function MakeDuplicateName(const AName: string; AIsDirectory: Boolean;
+  Existing: TStrings): string;
 function SanitizeLocalFileName(const RemoteName: string): string;
 
 function ExtractFileExtension(const FileName: string): string;
@@ -399,6 +401,47 @@ begin
       Inc(i);
     end;
     Result := Base + ' (' + Copy(SiteId, 1, 6) + ')';
+  finally
+    Used.Free;
+  end;
+end;
+
+function MakeDuplicateName(const AName: string; AIsDirectory: Boolean;
+  Existing: TStrings): string;
+var
+  Stem, Ext: string;
+  DotPos, I: Integer;
+  Used: TStringList;
+  Candidate: string;
+begin
+  Stem := AName;
+  Ext := '';
+  if not AIsDirectory then
+  begin
+    DotPos := LastDelimiter('.', AName);
+    if DotPos > 1 then
+    begin
+      Stem := Copy(AName, 1, DotPos - 1);
+      Ext := Copy(AName, DotPos, MaxInt);
+    end;
+  end;
+  Used := TStringList.Create;
+  try
+    Used.CaseSensitive := False;
+    if Existing <> nil then
+      Used.Assign(Existing);
+    Candidate := Stem + ' - Copy' + Ext;
+    if Used.IndexOf(Candidate) < 0 then
+      Exit(Candidate);
+    I := 2;
+    while I < 10000 do
+    begin
+      Candidate := Stem + ' - Copy (' + IntToStr(I) + ')' + Ext;
+      if Used.IndexOf(Candidate) < 0 then
+        Exit(Candidate);
+      Inc(I);
+    end;
+    Result := Stem + ' - Copy (' + Copy(SiteId, 1, 6) + ')' + Ext;
   finally
     Used.Free;
   end;
