@@ -23,6 +23,7 @@ type
     FSortColumn: TFileColumn;
     FSortAscending: Boolean;
     FSelectedIndex: Integer;
+    FSelectionAnchor: Integer;
     FHotIndex: Integer;
     FScrollY: Integer;
     FScrollX: Integer;
@@ -54,6 +55,9 @@ type
     FBodyTop: Integer;
     FBodyBottom: Integer;
     FLongTimer: TTimer;
+    FActivityTimer: TTimer;
+    FTransferNames: TStringList;
+    FActivityPhase: Integer;
     FPressIndex: Integer;
     FPressX: Integer;
     FPressY: Integer;
@@ -67,10 +71,13 @@ type
     FLastClickTick: QWord;
     FLastClickIndex: Integer;
     procedure LongPressTimer(Sender: TObject);
+    procedure ActivityTimerTick(Sender: TObject);
     procedure NotifySelection;
+    procedure CheckSelectionRange(AStartIndex, AEndIndex: Integer);
+    function EntryHasTransferActivity(const AName: string): Boolean;
     procedure DrawCheckBox(const R: TRect; State: Integer; const P: TThemePalette; ARow: Boolean);
     procedure DrawEntryCell(E: TFileEntry; AColumn: TFileColumn; const R: TRect;
-      const P: TThemePalette; AX: Integer; ASelected: Boolean);
+      const P: TThemePalette; AX: Integer; ASelected, ATransferring: Boolean);
     procedure DrawFolderGlyph(AX, AY, ASize: Integer; AColor: TColor);
     procedure DrawFileGlyph(AX, AY, ASize: Integer; AColor: TColor);
     procedure DrawScrollbars(const P: TThemePalette; VTrackTop, VTrackH, VThumbTop, VThumbH: Integer);
@@ -92,6 +99,7 @@ type
     procedure SetSort(const AColumn: TFileColumn; AAscending: Boolean);
     procedure SetEmptyTitle(const Value: string);
     procedure SetEmptyDetail(const Value: string);
+    procedure SetTransferActivity(const ANames: TStrings);
     procedure SetSelectedIndexInternal(Value: Integer; DoNotify: Boolean = True);
     procedure SetItems(AItems: TList);
     procedure SetColumnWidth(AColumn: TFileColumn; AWidth: Integer);
@@ -140,6 +148,7 @@ begin
   FSortColumn := fcName;
   FSortAscending := True;
   FSelectedIndex := -1;
+  FSelectionAnchor := -1;
   FHotIndex := -1;
   FScrollY := 0;
   FScrollX := 0;
@@ -160,6 +169,13 @@ begin
   FLongTimer.Interval := 550;
   FLongTimer.Enabled := False;
   FLongTimer.OnTimer := @LongPressTimer;
+  FTransferNames := TStringList.Create;
+  FTransferNames.CaseSensitive := False;
+  FActivityPhase := 0;
+  FActivityTimer := TTimer.Create(Self);
+  FActivityTimer.Interval := 80;
+  FActivityTimer.Enabled := False;
+  FActivityTimer.OnTimer := @ActivityTimerTick;
   FLastClickIndex := -1;
   FPressIndex := -1;
   FDragMode := 0;
@@ -167,6 +183,7 @@ end;
 
 destructor TFileListView.Destroy;
 begin
+  FTransferNames.Free;
   FItems.Free;
   inherited Destroy;
 end;
@@ -220,9 +237,11 @@ begin
       FItems.Add(AItems[I]);
   if FSelectedIndex >= FItems.Count then
     FSelectedIndex := FItems.Count - 1;
+  FSelectionAnchor := FSelectedIndex;
   FHotIndex := -1;
   FScrollY := 0;
   FScrollX := 0;
+  FLastClickIndex := -1;
   Invalidate;
 end;
 
@@ -249,6 +268,7 @@ begin
   if FSelectedIndex <> Value then
   begin
     FSelectedIndex := Value;
+    FSelectionAnchor := Value;
     Invalidate;
     if DoNotify then
       NotifySelection;
@@ -259,6 +279,67 @@ procedure TFileListView.NotifySelection;
 begin
   if Assigned(FOnSelectionChanged) then
     FOnSelectionChanged;
+end;
+
+procedure TFileListView.CheckSelectionRange(AStartIndex, AEndIndex: Integer);
+var
+  I, FirstIndex, LastIndex: Integer;
+begin
+  if AStartIndex > AEndIndex then
+  begin
+    FirstIndex := AEndIndex;
+    LastIndex := AStartIndex;
+  end
+  else
+  begin
+    FirstIndex := AStartIndex;
+    LastIndex := AEndIndex;
+  end;
+  FirstIndex := Max(0, FirstIndex);
+  LastIndex := Min(FItems.Count - 1, LastIndex);
+  for I := FirstIndex to LastIndex do
+    TFileEntry(FItems[I]).Checked := True;
+end;
+
+procedure TFileListView.ActivityTimerTick(Sender: TObject);
+begin
+  FActivityPhase := (FActivityPhase + 1) mod 8;
+  Invalidate;
+end;
+
+function TFileListView.EntryHasTransferActivity(const AName: string): Boolean;
+begin
+  Result := (FTransferNames.Count > 0) and (FTransferNames.IndexOf(AName) >= 0);
+end;
+
+procedure TFileListView.SetTransferActivity(const ANames: TStrings);
+var
+  I: Integer;
+  ListChanged: Boolean;
+begin
+  if ANames = nil then
+  begin
+    if FTransferNames.Count = 0 then
+      Exit;
+    FTransferNames.Clear;
+  end
+  else
+  begin
+    ListChanged := FTransferNames.Count <> ANames.Count;
+    if not ListChanged then
+      for I := 0 to ANames.Count - 1 do
+        if not SameText(FTransferNames[I], ANames[I]) then
+        begin
+          ListChanged := True;
+          Break;
+        end;
+    if not ListChanged then
+      Exit;
+    FTransferNames.Assign(ANames);
+  end;
+  FActivityPhase := 0;
+  FActivityTimer.Enabled := FTransferNames.Count > 0;
+  Invalidate;
 end;
 
 function TFileListView.SelectedEntry: TFileEntry;
@@ -323,6 +404,7 @@ var
 begin
   for I := 0 to FItems.Count - 1 do
     TFileEntry(FItems[I]).Checked := True;
+  FSelectionAnchor := FSelectedIndex;
   Invalidate;
   NotifySelection;
 end;
@@ -334,6 +416,7 @@ begin
   for I := 0 to FItems.Count - 1 do
     TFileEntry(FItems[I]).Checked := False;
   FSelectedIndex := -1;
+  FSelectionAnchor := -1;
   Invalidate;
   NotifySelection;
 end;
@@ -355,6 +438,7 @@ begin
   for I := 0 to FItems.Count - 1 do
     TFileEntry(FItems[I]).Checked := not TFileEntry(FItems[I]).Checked;
   FSelectedIndex := -1;
+  FSelectionAnchor := -1;
   Invalidate;
   NotifySelection;
 end;
@@ -427,6 +511,7 @@ var
   ChkState: Integer;
   ColW, X, TxtX: Integer;
   HeaderText: string;
+  RowTransferring: Boolean;
   AnyChecked: Boolean;
   VThumbTop, VThumbH, VTrackTop, VTrackH, HThumbLeft, HThumbW, HTrackW: Integer;
   ContentClip: TRect;
@@ -644,11 +729,13 @@ begin
 
       // Column content clipped to the scrolling area.
       Canvas.ClipRect := Rect(FCheckWidth, FBodyTop, FContentWidth, FBodyBottom);
+      RowTransferring := EntryHasTransferActivity(E.Name);
       for J := 0 to FColumnCount - 1 do
       begin
         ColW := FColumnRights[J] - FColumnLefts[J];
         TextR := Rect(FColumnLefts[J], Y, FColumnRights[J], Y + FRowHeight);
-        DrawEntryCell(E, FColumns[J], TextR, P, FColumnLefts[J] + Px(8), I = FSelectedIndex);
+        DrawEntryCell(E, FColumns[J], TextR, P, FColumnLefts[J] + Px(8),
+          I = FSelectedIndex, RowTransferring);
       end;
 
       // Checkbox remains pinned while the grid scrolls horizontally.
@@ -729,11 +816,11 @@ begin
 end;
 
 procedure TFileListView.DrawEntryCell(E: TFileEntry; AColumn: TFileColumn; const R: TRect;
-  const P: TThemePalette; AX: Integer; ASelected: Boolean);
+  const P: TThemePalette; AX: Integer; ASelected, ATransferring: Boolean);
 var
   Txt, Ext: string;
   TxtColor, IconColor: TColor;
-  TxtX, TxtW, IconSize, IconX: Integer;
+  TxtX, TxtW, IconSize, IconX, IconY, Bounce, ArcSize: Integer;
   Y: Integer;
   R2: TRect;
 begin
@@ -755,11 +842,15 @@ begin
     Y := R.Top + (R.Bottom - R.Top - Canvas.TextHeight('Ag')) div 2;
     IconSize := Min(Px(20), FRowHeight - Px(16));
     IconX := R.Left + Px(8);
+    IconY := R.Top + (FRowHeight - IconSize) div 2;
+    Bounce := 0;
+    if ATransferring then
+      Bounce := Round(Abs(Sin(FActivityPhase * Pi / 4)) * Px(2));
     IconColor := P.Accent;
     if E.IsHidden then
       IconColor := P.Purple;
     if E.IsDirectory then
-      DrawFolderGlyph(IconX, R.Top + (FRowHeight - IconSize) div 2, IconSize, IconColor)
+      DrawFolderGlyph(IconX, IconY - Bounce, IconSize, IconColor)
     else
     begin
       Ext := LowerCase(E.FileExtension);
@@ -769,7 +860,19 @@ begin
         IconColor := P.Purple
       else if (Ext = 'zip') or (Ext = 'rar') or (Ext = '7z') then
         IconColor := P.Warning;
-      DrawFileGlyph(IconX, R.Top + (FRowHeight - IconSize) div 2, IconSize, IconColor);
+      DrawFileGlyph(IconX, IconY - Bounce, IconSize, IconColor);
+    end;
+    if ATransferring then
+    begin
+      ArcSize := IconSize + Px(6);
+      Canvas.Pen.Style := psSolid;
+      Canvas.Pen.Color := P.Accent;
+      Canvas.Pen.Width := Max(1, Px(2));
+      Canvas.Brush.Style := bsClear;
+      Canvas.Arc(IconX - Px(3), IconY - Px(3), IconX - Px(3) + ArcSize,
+        IconY - Px(3) + ArcSize, (FActivityPhase * 45) * 16, 120 * 16);
+      Canvas.Pen.Width := 1;
+      Canvas.Brush.Style := bsClear;
     end;
     TxtX := IconX + IconSize + Px(8);
     Canvas.TextOut(TxtX, Y, FitText(Canvas, Txt, Max(Px(10), R.Right - TxtX - Px(6))));
@@ -907,7 +1010,7 @@ end;
 
 procedure TFileListView.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
 var
-  I, Col, RowIndex: Integer;
+  I, Col, RowIndex, AnchorIndex: Integer;
   E: TFileEntry;
   Tick: QWord;
   R: TRect;
@@ -1008,6 +1111,7 @@ begin
   if Button = mbRight then
   begin
     SetSelectedIndexInternal(RowIndex);
+    FSelectionAnchor := RowIndex;
     if Assigned(FOnContextMenu) then
     begin
       R := Rect(X, Y, X + 1, Y + 1);
@@ -1019,10 +1123,38 @@ begin
   if Button <> mbLeft then
     Exit;
 
+  // Shift+click checks every row from the anchor to the clicked row.
+  if (ssShift in Shift) and (FSelectionAnchor >= 0) and (FSelectionAnchor < FItems.Count) then
+  begin
+    AnchorIndex := FSelectionAnchor;
+    CheckSelectionRange(FSelectionAnchor, RowIndex);
+    SetSelectedIndexInternal(RowIndex);
+    FSelectionAnchor := AnchorIndex;
+    FLastClickIndex := -1;
+    FLongTimer.Enabled := False;
+    Invalidate;
+    NotifySelection;
+    Exit;
+  end;
+
+  // Ctrl+click toggles the clicked item's check without activating it.
+  if ssCtrl in Shift then
+  begin
+    E.Checked := not E.Checked;
+    SetSelectedIndexInternal(RowIndex);
+    FSelectionAnchor := RowIndex;
+    FLastClickIndex := -1;
+    FLongTimer.Enabled := False;
+    Invalidate;
+    NotifySelection;
+    Exit;
+  end;
+
   if OnCheckbox then
   begin
     E.Checked := not E.Checked;
     SetSelectedIndexInternal(RowIndex);
+    FSelectionAnchor := RowIndex;
     Invalidate;
     NotifySelection;
     Exit;
@@ -1034,6 +1166,7 @@ begin
     FLastClickIndex := -1;
     FLongTimer.Enabled := False;
     SetSelectedIndexInternal(RowIndex);
+    FSelectionAnchor := RowIndex;
     if Assigned(FOnItemActivate) then
       FOnItemActivate(E);
     Exit;
@@ -1041,6 +1174,7 @@ begin
   FLastClickIndex := RowIndex;
   FLastClickTick := Tick;
   SetSelectedIndexInternal(RowIndex);
+  FSelectionAnchor := RowIndex;
   FLongTimer.Enabled := True;
 end;
 

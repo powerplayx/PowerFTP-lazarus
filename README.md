@@ -21,6 +21,7 @@ Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
   Double-clicking a local file in Local mode opens it with the system default application.
 - **FTP and explicit FTPS** through Synapse, with passive/active mode per site and optional
   certificate verification bypass. MLSD is preferred; LIST -a/LIST fall back automatically.
+  Refresh reconnects automatically if the server has dropped the idle browsing connection.
 - **Saved sites** with name, host, protocol, port, username/password, remote/local start folders,
   passive mode and certificate-trust preference. The site manager can create, edit, duplicate,
   delete, import and export sites. The editor includes a live connection test.
@@ -29,7 +30,9 @@ Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
 - **Transfer queue** with up to two concurrent transfers, reused authenticated connections for
   many small files, two parallel streams per recursive folder transfer, file percentages, folder
   finished/total counts, overwrite confirmation, cancel current transfers, retry failed transfers
-  and clear finished rows.
+  and clear finished rows. Finished files appear in their pane as each task completes, even while
+  other transfers are still running. Icons in the target pane animate while their file or folder is
+  being transferred, including items inside an active folder transfer.
 - **Built-in FTP/FTPS server** for receiving files. It uses passive mode, explicit TLS by default,
   a per-start self-signed certificate, and opens a receiver QR dialog automatically. The QR payload
   is a `powerftp://receiver?...` link with the current LAN address, port, protocol, username and
@@ -46,8 +49,9 @@ Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
   Ctrl+A or the right-click menu's Select all matching checks the visible matches. Sorting,
   resizable columns, a pinned checkbox column, an extension column, remote permission and owner
   columns, and horizontal/vertical scrolling are implemented in the custom file grid.
-- **Selection** by checkbox or highlighted row, with Select all, Unselect, Reverse selection and a
-  lazy local/remote folder Tree in the right-click/long-press menu (Ctrl+A, Ctrl+U, Ctrl+T).
+- **Selection** by checkbox or highlighted row, with Shift+click to check every row in a range
+  and Ctrl+click to toggle an item, Select all, Unselect, Reverse selection and a lazy
+  local/remote folder Tree in the right-click/long-press menu (Ctrl+A, Ctrl+U, Ctrl+T).
 - **Properties** — right-click or press Alt+Enter on checked or highlighted items to see location,
   full path, recursive total size, total file/folder counts, modified time, and remote
   permissions/owner. Folder totals are scanned in the background with progress and Cancel.
@@ -115,8 +119,8 @@ override either. To package an existing `dist\PowerFTP.exe` without recompiling:
 build-msi.bat -SkipBuild -WixDir "C:\Program Files (x86)\WiX Toolset v3.14\bin"
 ```
 
-The result is `dist\PowerFTP-1.11-win64.msi`. Installation requires elevation. This build reports
-version 1.11 (0.93 + build 18/100). The upstream feature baseline remains v0.9.3. Neither the
+The result is `dist\PowerFTP-1.15-win64.msi`. Installation requires elevation. This build reports
+version 1.15 (0.93 + build 22/100). The upstream feature baseline remains v0.9.3. Neither the
 executable nor the MSI is code-signed, so sign both with your own certificate before public
 distribution.
 

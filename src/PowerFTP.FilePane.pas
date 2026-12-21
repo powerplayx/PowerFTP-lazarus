@@ -7,6 +7,7 @@ interface
 uses
   Classes, SysUtils, Types, Graphics, Controls, Forms, StdCtrls, LCLType, Math,
   PowerFTP.Theme, PowerFTP.Controls, PowerFTP.FileListView, PowerFTP.Types,
+  PowerFTP.FileOps,
   PowerFTP.MenuPopup;
 
 type
@@ -36,6 +37,7 @@ type
     FList: TFileListView;
     FMenu: TMenuPopup;
     FMenuMode: Integer;
+    FTransferTargets: TStringList;
     FOnNavigateRequest: TFilePanePathEvent;
     FOnUpRequest: TFilePaneNotifyEvent;
     FOnRefreshRequest: TFilePaneNotifyEvent;
@@ -72,6 +74,7 @@ type
     function EntryMatches(E: TFileEntry): Boolean;
     function BaseEntryCount: Integer;
     procedure ApplyVisible(KeepSelection: Boolean = True);
+    procedure UpdateTransferIndicators;
     procedure UpdateCountLabel;
     procedure UpdateEnabledState;
     procedure SetConnectedInternal(AValue: Boolean);
@@ -95,6 +98,7 @@ type
     procedure ClearActionSelection;
     function HasActionSelection: Boolean;
     function SelectedEntry: TFileEntry;
+    procedure SetTransferTargets(const ATargets: TStrings);
     property CurrentPath: string read FPath;
     property LocalMode: Boolean read FLocal;
     property Connected: Boolean read FConnected;
@@ -118,6 +122,24 @@ implementation
 var
   GSortPane: TFilePane;
 
+function RemotePathEqual(const A, B: string): Boolean;
+begin
+  Result := RemoteNormalizeFile(A) = RemoteNormalizeFile(B);
+end;
+
+function RemotePathSameOrInside(const Child, Parent: string): Boolean;
+var
+  C, P: string;
+begin
+  C := RemoteNormalizeFile(Child);
+  P := RemoteNormalizeFile(Parent);
+  if C = P then
+    Exit(True);
+  if P = '/' then
+    Exit(True);
+  Result := (Length(C) > Length(P)) and (Copy(C, 1, Length(P) + 1) = P + '/');
+end;
+
 function FilePaneCompare(A, B: Pointer): Integer;
 begin
   Result := GSortPane.CompareEntries(TFileEntry(A), TFileEntry(B));
@@ -139,6 +161,8 @@ begin
   FBaseEmptyTitle := 'This folder is empty';
   FBaseEmptyDetail := '';
   FMenuMode := 0;
+  FTransferTargets := TStringList.Create;
+  FTransferTargets.CaseSensitive := False;
   Color := Palette.Surface;
   BorderColor := Palette.Border;
   DrawBorder := True;
@@ -155,6 +179,7 @@ var
 begin
   if FMenu <> nil then
     FMenu.Free;
+  FTransferTargets.Free;
   FVisible.Free;
   if FEntries <> nil then
   begin
@@ -453,6 +478,7 @@ begin
     FList.SetSelectedEntry(Sel)
   else
     FList.SetSelectedIndexInternal(-1, False);
+  UpdateTransferIndicators;
   FilterActive := Trim(FFilterText) <> '';
   if (not FConnected) and (not FLocal) then
   begin
@@ -472,6 +498,64 @@ begin
   UpdateCountLabel;
   if Assigned(FOnSelectionChanged) then
     FOnSelectionChanged(Self);
+end;
+
+procedure TFilePane.UpdateTransferIndicators;
+var
+  RowNames: TStringList;
+  I, J: Integer;
+  Entry: TFileEntry;
+  RowPath, ActivePath: string;
+  Match: Boolean;
+begin
+  if FList = nil then
+    Exit;
+  RowNames := TStringList.Create;
+  try
+    for I := 0 to FList.Items.Count - 1 do
+    begin
+      Entry := TFileEntry(FList.Items[I]);
+      if FLocal then
+        RowPath := IncludeTrailingPathDelimiter(FPath) + Entry.Name
+      else
+        RowPath := RemoteNormalizeDirectory(FPath) + Entry.Name;
+      Match := False;
+      for J := 0 to FTransferTargets.Count - 1 do
+      begin
+        ActivePath := FTransferTargets[J];
+        if FLocal then
+        begin
+          if Entry.IsDirectory then
+            Match := LocalSameOrInside(ActivePath, RowPath)
+          else
+            Match := LocalPathsEqual(ActivePath, RowPath);
+        end
+        else
+        begin
+          if Entry.IsDirectory then
+            Match := RemotePathSameOrInside(ActivePath, RowPath)
+          else
+            Match := RemotePathEqual(ActivePath, RowPath);
+        end;
+        if Match then
+          Break;
+      end;
+      if Match then
+        RowNames.Add(Entry.Name);
+    end;
+    FList.SetTransferActivity(RowNames);
+  finally
+    RowNames.Free;
+  end;
+end;
+
+procedure TFilePane.SetTransferTargets(const ATargets: TStrings);
+begin
+  if ATargets = nil then
+    FTransferTargets.Clear
+  else
+    FTransferTargets.Assign(ATargets);
+  UpdateTransferIndicators;
 end;
 
 procedure TFilePane.SetEntries(const APath: string; AEntries: TList; AConnected: Boolean; AClearFilter: Boolean);

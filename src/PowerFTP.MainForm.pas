@@ -28,6 +28,7 @@ type
     FBaseStatusTone: TStatusTone;
     FNeedRemoteRefresh, FNeedLocalRefresh: Boolean;
     FLastQueueSerial: QWord;
+    FLastQueueRefreshTick: QWord;
     FHeaderHeight, FFooterHeight: Integer;
     FCompactHeader, FBodyWide: Boolean;
     FClosing: Boolean;
@@ -93,6 +94,7 @@ type
     procedure StartPropertiesWorker(AWorker: TThread; const AMessage: string);
     procedure CheckPropertiesFinished;
     procedure UpdateQueueDisplay;
+    procedure UpdateTransferIndicators;
     function StatusToneColor(ATone: TStatusTone): TColor;
     function CurrentSite: TSiteProfile;
     function FindSiteById(const AId: string): TSiteProfile;
@@ -114,8 +116,10 @@ type
     procedure SettingsClicked(Sender: TObject);
     procedure NewSiteFlow;
     procedure OpenSiteManager(StartNew: Boolean);
-    function LoadLocal(const APath: string; Persist, Announce, ClearFilter: Boolean): Boolean;
-    function LoadRemote(const APath: string; ClearFilter, Announce: Boolean): Boolean;
+    function LoadLocal(const APath: string; Persist, Announce, ClearFilter: Boolean;
+      Silent: Boolean = False): Boolean;
+    function LoadRemote(const APath: string; ClearFilter, Announce: Boolean;
+      Silent: Boolean = False): Boolean;
     procedure PaneNavigate(Sender: TObject; const Path: string);
     procedure PaneUp(Sender: TObject);
     procedure PaneRefresh(Sender: TObject);
@@ -185,6 +189,7 @@ const
   CmdPaneBoth = 920;
   CmdPaneLocal = 921;
   CmdPaneRemote = 922;
+  QueuePaneRefreshIntervalMs = 1000;
 
 type
   TRemoteTarget = class
@@ -1049,6 +1054,7 @@ begin
   FNeedRemoteRefresh := False;
   FNeedLocalRefresh := False;
   FLastQueueSerial := 0;
+  FLastQueueRefreshTick := 0;
   FCompactHeader := False;
   FBodyWide := True;
   FServerForm := nil;
@@ -2032,7 +2038,7 @@ begin
     if FRemoteClient <> nil then
     begin
       try
-        FRemoteClient.Disconnect;
+        FRemoteClient.Abort;
       except
       end;
       FreeAndNil(FRemoteClient);
@@ -2048,7 +2054,7 @@ end;
 
 procedure TPowerFTPMainForm.RefreshRemoteAfterOperation;
 begin
-  if not (FConnected and (FRemoteClient <> nil)) then
+  if not FConnected then
     Exit;
   if not ReconnectRemoteClient then
   begin
@@ -2575,6 +2581,7 @@ begin
   Err := '';
   try
     Client := TFTPClient.Create(Site);
+    Client.TimeoutMs := 30000;
     SetStatus('Connecting to ' + Site.Host + '...', stBusy);
     Application.ProcessMessages;
     Screen.Cursor := crHourGlass;
@@ -2764,7 +2771,8 @@ begin
     ShowInfoDialog('Restart required', 'The new app zoom level will take effect after PowerFTP restarts.');
 end;
 
-function TPowerFTPMainForm.LoadLocal(const APath: string; Persist, Announce, ClearFilter: Boolean): Boolean;
+function TPowerFTPMainForm.LoadLocal(const APath: string; Persist, Announce, ClearFilter: Boolean;
+  Silent: Boolean): Boolean;
 var
   Raw, Full, Err: string;
   Entries: TList;
@@ -2776,7 +2784,8 @@ begin
     Raw := Trim(Copy(Raw, 2, Length(Raw) - 2));
   if Raw = '' then
   begin
-    ShowErrorDialog('Can''t open local folder', 'Enter a folder path.');
+    if not Silent then
+      ShowErrorDialog('Can''t open local folder', 'Enter a folder path.');
     Exit;
   end;
   if not FilenameIsAbsolute(Raw) then
@@ -2789,9 +2798,9 @@ begin
   if not DirectoryExists(Full) then
   begin
     Err := 'The folder does not exist: ' + Full;
-    if (not FClosing) then
+    if (not FClosing) and (not Silent) then
       ShowErrorDialog('Can''t open local folder', Err);
-    if not FQueue.Busy then
+    if (not FQueue.Busy) and (not Silent) then
       SetStatus(Err, stError);
     Exit;
   end;
@@ -2801,9 +2810,9 @@ begin
     if not ListLocalDirectory(Full, True, Entries, Err) then
     begin
       Entries.Free;
-      if not FClosing then
+      if (not FClosing) and (not Silent) then
         ShowErrorDialog('Can''t open local folder', Err);
-      if not FQueue.Busy then
+      if (not FQueue.Busy) and (not Silent) then
         SetStatus(Err, stError);
       Exit;
     end;
@@ -2828,14 +2837,14 @@ begin
   Result := True;
 end;
 
-function TPowerFTPMainForm.LoadRemote(const APath: string; ClearFilter, Announce: Boolean): Boolean;
+function TPowerFTPMainForm.LoadRemote(const APath: string; ClearFilter, Announce, Silent: Boolean): Boolean;
 var
-  Target, Err: string;
+  Target, Err, FirstErr: string;
   Entries: TList;
   ItemCount: Integer;
 begin
   Result := False;
-  if not FConnected or (FRemoteClient = nil) then
+  if not FConnected then
   begin
     if FRemotePane <> nil then
       FRemotePane.SetDisconnected;
@@ -2850,14 +2859,33 @@ begin
   Entries := TList.Create;
   Screen.Cursor := crHourGlass;
   try
-    if not FRemoteClient.ListDirectory(Target, Entries, Err) then
+    FirstErr := '';
+    if FRemoteClient = nil then
+      FirstErr := 'Not connected.'
+    else if not FRemoteClient.ListDirectory(Target, Entries, Err) then
+      FirstErr := Err;
+    if FirstErr <> '' then
     begin
-      Entries.Free;
-      if not FClosing then
-        ShowErrorDialog('Can''t open remote folder', Err);
-      if not FQueue.Busy then
-        SetStatus('Could not open the remote folder.', stError);
-      Exit;
+      // An idle FTP control connection can be dropped while transfers use
+      // separate pooled connections. Reconnect and retry once before failing.
+      if ReconnectRemoteClient then
+      begin
+        Entries.Clear;
+        Err := '';
+        if FRemoteClient.ListDirectory(Target, Entries, Err) then
+          FirstErr := ''
+        else
+          FirstErr := Err;
+      end;
+      if FirstErr <> '' then
+      begin
+        Entries.Free;
+        if (not FClosing) and (not Silent) then
+          ShowErrorDialog('Can''t open remote folder', FirstErr);
+        if (not FQueue.Busy) and (not Silent) then
+          SetStatus('Could not open the remote folder.', stError);
+        Exit;
+      end;
     end;
   finally
     Screen.Cursor := crDefault;
@@ -3645,6 +3673,7 @@ begin
       end;
     end;
     FNeedRemoteRefresh := True;
+    FLastQueueRefreshTick := 0;
     FLocalPane.ClearActionSelection;
     if Count = 1 then
       SetStatus('Queued 1 upload.', stBusy)
@@ -3725,6 +3754,7 @@ begin
       end;
     end;
     FNeedLocalRefresh := True;
+    FLastQueueRefreshTick := 0;
     FRemotePane.ClearActionSelection;
     if Count = 1 then
       SetStatus('Queued 1 download.', stBusy)
@@ -3825,6 +3855,7 @@ begin
       end;
     end;
     FNeedRemoteRefresh := True;
+    FLastQueueRefreshTick := 0;
     SetStatus('Queued ' + IntToStr(Sources.Count) + ' upload(s).', stBusy);
   finally
     Sources.Free;
@@ -3970,12 +4001,71 @@ begin
   UpdateQueueDisplay;
 end;
 
+procedure TPowerFTPMainForm.UpdateTransferIndicators;
+var
+  ActiveLocal, ActiveRemote: TStringList;
+  I: Integer;
+  Task: TTransferTask;
+  ActiveFile: string;
+begin
+  if (FLocalPane = nil) or (FRemotePane = nil) or (FQueue = nil) then
+    Exit;
+  ActiveLocal := TStringList.Create;
+  ActiveRemote := TStringList.Create;
+  try
+    FQueue.Lock;
+    try
+      for I := 0 to FQueue.Tasks.Count - 1 do
+      begin
+        Task := TTransferTask(FQueue.Tasks[I]);
+        if Task.Status <> tsRunning then
+          Continue;
+        case Task.Kind of
+          tkUploadFile:
+            ActiveRemote.Add(RemoteNormalizeFile(Task.RemotePath));
+          tkUploadFolder:
+            begin
+              ActiveRemote.Add(RemoteNormalizeFile(Task.RemotePath));
+              if Trim(Task.CurrentName) <> '' then
+                ActiveRemote.Add(RemoteNormalizeFile(
+                  RemoteNormalizeDirectory(Task.RemotePath) + Task.CurrentName));
+            end;
+          tkDownloadFile:
+            begin
+              ActiveLocal.Add(ExcludeTrailingPathDelimiter(Task.LocalPath));
+              ActiveLocal.Add(ExcludeTrailingPathDelimiter(Task.LocalPath) + '.pftmp');
+            end;
+          tkDownloadFolder:
+            begin
+              ActiveLocal.Add(ExcludeTrailingPathDelimiter(Task.LocalPath));
+              if Trim(Task.CurrentName) <> '' then
+              begin
+                ActiveFile := IncludeTrailingPathDelimiter(Task.LocalPath) +
+                  StringReplace(Task.CurrentName, '/', PathDelim, [rfReplaceAll]);
+                ActiveLocal.Add(ActiveFile);
+                ActiveLocal.Add(ActiveFile + '.pftmp');
+              end;
+            end;
+        end;
+      end;
+    finally
+      FQueue.Unlock;
+    end;
+    FLocalPane.SetTransferTargets(ActiveLocal);
+    FRemotePane.SetTransferTargets(ActiveRemote);
+  finally
+    ActiveRemote.Free;
+    ActiveLocal.Free;
+  end;
+end;
+
 procedure TPowerFTPMainForm.UpdateQueueDisplay;
 var
   First: TTransferTask;
   RunningCount, I: Integer;
   IdleNow: Boolean;
-  Serial: QWord;
+  Serial, Tick: QWord;
+  ShouldRefresh: Boolean;
   StatusText, Verb: string;
 begin
   First := nil;
@@ -4044,21 +4134,32 @@ begin
     FCancelBtn.Enabled := False;
     RefreshStatusLabel;
   end;
-  if IdleNow and (Serial <> FLastQueueSerial) then
+  Tick := GetTickCount64;
+  ShouldRefresh := False;
+  if FNeedRemoteRefresh or FNeedLocalRefresh then
+  begin
+    if IdleNow then
+      ShouldRefresh := Serial <> FLastQueueSerial
+    else
+      ShouldRefresh := Tick - FLastQueueRefreshTick >= QueuePaneRefreshIntervalMs;
+  end;
+  if ShouldRefresh then
   begin
     FLastQueueSerial := Serial;
-    if FNeedRemoteRefresh or FNeedLocalRefresh then
+    FLastQueueRefreshTick := Tick;
+    if FNeedRemoteRefresh and FConnected then
+      LoadRemote(FRemotePath, False, False, not IdleNow);
+    if FNeedLocalRefresh then
+      LoadLocal(FLocalPath, False, False, False, not IdleNow);
+    if IdleNow then
     begin
-      if FNeedRemoteRefresh and FConnected then
-        LoadRemote(FRemotePath, False, False);
-      if FNeedLocalRefresh then
-        LoadLocal(FLocalPath, False, False, False);
       FNeedRemoteRefresh := False;
       FNeedLocalRefresh := False;
       if FBaseStatusTone = stBusy then
         SetStatus('Transfers finished.', stSuccess);
     end;
   end;
+  UpdateTransferIndicators;
 end;
 
 procedure TPowerFTPMainForm.QueueTimerTick(Sender: TObject);
