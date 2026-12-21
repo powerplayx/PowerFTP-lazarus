@@ -102,10 +102,10 @@ bundled OpenSSL DLLs into `dist` next to the executable.
 ### Windows MSI
 
 The WiX v3 project is `installer/PowerFTP.wxs`. It builds a per-machine MSI that always installs
-to `C:\Program Files\PowerFTP lazarus` (the folder is not selectable in the installer UI), adds
-Start Menu and Desktop shortcuts plus an uninstall entry, and includes the OpenSSL 3.5.10 x64
-runtime. The build script rejects the MSI if its default folder is ever different. To compile the
-Win64 executable and then build the installer:
+to `C:\Program Files\PowerFTP lazarus` (the folder is not selectable in the installer UI), adds a
+Desktop shortcut plus an uninstall entry, and includes the OpenSSL 3.5.10 x64 runtime. It does not
+create a Start Menu folder. The build script rejects the MSI if its default folder is ever
+different. To compile the Win64 executable and then build the installer:
 
 ```bat
 build-msi.bat
@@ -119,8 +119,8 @@ override either. To package an existing `dist\PowerFTP.exe` without recompiling:
 build-msi.bat -SkipBuild -WixDir "C:\Program Files (x86)\WiX Toolset v3.14\bin"
 ```
 
-The result is `dist\PowerFTP-1.15-win64.msi`. Installation requires elevation. This build reports
-version 1.15 (0.93 + build 22/100). The upstream feature baseline remains v0.9.3. Neither the
+The result is `dist\PowerFTP-1.16-win64.msi`. Installation requires elevation. This build reports
+version 1.16 (0.93 + build 23/100). The upstream feature baseline remains v0.9.3. Neither the
 executable nor the MSI is code-signed, so sign both with your own certificate before public
 distribution.
 

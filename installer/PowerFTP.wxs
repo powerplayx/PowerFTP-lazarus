@@ -3,7 +3,7 @@
   <Product Id="*"
            Name="PowerFTP"
            Language="1033"
-           Version="1.15"
+           Version="1.16"
            Manufacturer="PowerFTP"
            UpgradeCode="60335F36-A951-4A86-9A6E-25D55B286DDC">
     <Package InstallerVersion="500"
@@ -39,9 +39,6 @@
           <Directory Id="AssetsFolder" Name="assets" />
           <Directory Id="LicensesFolder" Name="licenses" />
         </Directory>
-      </Directory>
-      <Directory Id="CommonProgramsFolder">
-        <Directory Id="ApplicationProgramsFolder" Name="PowerFTP lazarus" />
       </Directory>
       <Directory Id="DesktopFolder" Name="Desktop" />
     </Directory>
@@ -79,19 +76,6 @@
       </Component>
     </DirectoryRef>
 
-    <DirectoryRef Id="ApplicationProgramsFolder">
-      <Component Id="ApplicationShortcut" Guid="43042227-EEE0-4775-AFB9-9785CCB739A5" Win64="yes">
-        <Shortcut Id="StartMenuShortcut"
-                  Name="PowerFTP"
-                  Description="PowerFTP dual-pane FTP and FTPS client"
-                  Target="[InstallFolder]PowerFTP.exe"
-                  WorkingDirectory="InstallFolder"
-                  Icon="PowerFTP.ico" />
-        <RemoveFolder Id="RemoveApplicationProgramsFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
-        <RegistryValue Root="HKLM" Key="Software\PowerFTP" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
-      </Component>
-    </DirectoryRef>
-
     <DirectoryRef Id="DesktopFolder">
       <Component Id="DesktopShortcut" Guid="BE5B8FF8-B6FC-4422-81D5-BD41BFFB7158" Win64="yes">
         <Shortcut Id="DesktopPowerFTP"
@@ -113,7 +97,6 @@
       <ComponentRef Id="Documentation" />
       <ComponentRef Id="OpenSslRuntime" />
       <ComponentRef Id="OpenSslLicense" />
-      <ComponentRef Id="ApplicationShortcut" />
       <ComponentRef Id="DesktopShortcut" />
     </Feature>
   </Product>
