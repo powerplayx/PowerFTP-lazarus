@@ -233,7 +233,6 @@ type
   TDuplicateWorker = class(TThread)
   private
     FIsLocal: Boolean;
-    FIsDirectory: Boolean;
     FSourcePath, FTargetPath: string;
     FSite: TSiteProfile;
     FErrors: TStringList;
@@ -244,20 +243,16 @@ type
     procedure ItemDone;
     function TempFilePath: string;
     function CopyRemoteFile(Client: TFTPClient; const ASource, ATarget: string): Boolean;
-    function CopyRemoteFolder(Client: TFTPClient; const ASourceDir, ATargetDir: string;
-      ADepth: Integer): Boolean;
   protected
     procedure Execute; override;
   public
-    constructor CreateLocal(const ASource, ATarget: string; AIsDirectory: Boolean);
-    constructor CreateRemote(const ASite: TSiteProfile; const ASource, ATarget: string;
-      AIsDirectory: Boolean);
+    constructor CreateLocal(const ASource, ATarget: string);
+    constructor CreateRemote(const ASite: TSiteProfile; const ASource, ATarget: string);
     destructor Destroy; override;
     function TakeErrors: TStringList;
     procedure RequestCancel;
     procedure GetProgress(out AProcessed: Integer; out ACancelled: Boolean);
     property IsLocal: Boolean read FIsLocal;
-    property IsDirectory: Boolean read FIsDirectory;
     property SourcePath: string read FSourcePath;
     property TargetPath: string read FTargetPath;
   end;
@@ -428,12 +423,11 @@ begin
   end;
 end;
 
-constructor TDuplicateWorker.CreateLocal(const ASource, ATarget: string; AIsDirectory: Boolean);
+constructor TDuplicateWorker.CreateLocal(const ASource, ATarget: string);
 begin
   inherited Create(True);
   FreeOnTerminate := False;
   FIsLocal := True;
-  FIsDirectory := AIsDirectory;
   FSourcePath := ASource;
   FTargetPath := ATarget;
   FSite := nil;
@@ -444,12 +438,11 @@ begin
 end;
 
 constructor TDuplicateWorker.CreateRemote(const ASite: TSiteProfile;
-  const ASource, ATarget: string; AIsDirectory: Boolean);
+  const ASource, ATarget: string);
 begin
   inherited Create(True);
   FreeOnTerminate := False;
   FIsLocal := False;
-  FIsDirectory := AIsDirectory;
   FSourcePath := ASource;
   FTargetPath := ATarget;
   FSite := ASite.Clone;
@@ -560,67 +553,6 @@ begin
   end;
 end;
 
-function TDuplicateWorker.CopyRemoteFolder(Client: TFTPClient; const ASourceDir,
-  ATargetDir: string; ADepth: Integer): Boolean;
-var
-  Entries: TList;
-  I: Integer;
-  E: TFileEntry;
-  SrcChild, DstChild, Err: string;
-begin
-  Result := False;
-  if IsCancelled then
-    Exit;
-  if ADepth > 64 then
-  begin
-    FErrors.Add(ASourceDir + '  -  Folder nesting is too deep.');
-    Exit;
-  end;
-  if not Client.MakeDirectory(ATargetDir, Err) then
-  begin
-    if not IsCancelled then
-      FErrors.Add(ATargetDir + '  -  ' + Trim(Err));
-    Exit;
-  end;
-  ItemDone;
-  Entries := TList.Create;
-  try
-    if not Client.ListDirectory(ASourceDir, Entries, Err) then
-    begin
-      if not IsCancelled then
-        FErrors.Add(ASourceDir + '  -  ' + Trim(Err));
-      Exit;
-    end;
-    for I := 0 to Entries.Count - 1 do
-    begin
-      if IsCancelled then
-        Exit;
-      E := TFileEntry(Entries[I]);
-      if (E.Name = '.') or (E.Name = '..') then
-        Continue;
-      if E.IsDirectory then
-      begin
-        SrcChild := CombineRemoteDirectory(ASourceDir, E.Name);
-        DstChild := CombineRemoteDirectory(ATargetDir, E.Name);
-        if not CopyRemoteFolder(Client, SrcChild, DstChild, ADepth + 1) then
-          Exit;
-      end
-      else
-      begin
-        SrcChild := CombineRemotePath(ASourceDir, E.Name);
-        DstChild := CombineRemotePath(ATargetDir, E.Name);
-        if not CopyRemoteFile(Client, SrcChild, DstChild) then
-          Exit;
-      end;
-    end;
-    Result := True;
-  finally
-    for I := 0 to Entries.Count - 1 do
-      TObject(Entries[I]).Free;
-    Entries.Free;
-  end;
-end;
-
 procedure TDuplicateWorker.Execute;
 var
   Client: TFTPClient;
@@ -665,17 +597,11 @@ begin
           FErrors.Add(FSourcePath + '  -  ' + Trim(Client.LastError));
         Exit;
       end;
-      if FIsDirectory then
-        Ok := CopyRemoteFolder(Client, FSourcePath, FTargetPath, 0)
-      else
-        Ok := CopyRemoteFile(Client, FSourcePath, FTargetPath);
+      Ok := CopyRemoteFile(Client, FSourcePath, FTargetPath);
       if not Ok then
       begin
         try
-          if FIsDirectory then
-            Client.DeleteTree(FTargetPath, CleanupErr)
-          else
-            Client.RemoveFile(FTargetPath, CleanupErr);
+          Client.RemoveFile(FTargetPath, CleanupErr);
         except
         end;
       end;
@@ -3741,22 +3667,27 @@ var
 begin
   if not FLocalPane.SingleItemTarget(Entry) then
   begin
-    SetStatus('Select or highlight a single local item to duplicate.', stNormal);
+    SetStatus('Select or highlight a single local file to duplicate.', stNormal);
+    Exit;
+  end;
+  if Entry.IsDirectory then
+  begin
+    SetStatus('Duplicate this is available only for files.', stNormal);
     Exit;
   end;
   Names := TStringList.Create;
   try
     FLocalPane.GetAllNames(Names);
-    NewName := MakeDuplicateName(Entry.Name, Entry.IsDirectory, Names);
+    NewName := MakeDuplicateName(Entry.Name, False, Names);
     SourcePath := IncludeTrailingPathDelimiter(FLocalPath) + Entry.Name;
     TargetPath := IncludeTrailingPathDelimiter(FLocalPath) + NewName;
     while FileExists(TargetPath) or DirectoryExists(TargetPath) do
     begin
       Names.Add(NewName);
-      NewName := MakeDuplicateName(Entry.Name, Entry.IsDirectory, Names);
+      NewName := MakeDuplicateName(Entry.Name, False, Names);
       TargetPath := IncludeTrailingPathDelimiter(FLocalPath) + NewName;
     end;
-    Worker := TDuplicateWorker.CreateLocal(SourcePath, TargetPath, Entry.IsDirectory);
+    Worker := TDuplicateWorker.CreateLocal(SourcePath, TargetPath);
     StartDuplicateWorker(Worker, 'Duplicating "' + Entry.Name + '"...', False);
   finally
     Names.Free;
@@ -3777,25 +3708,21 @@ begin
   end;
   if not FRemotePane.SingleItemTarget(Entry) then
   begin
-    SetStatus('Select or highlight a single remote item to duplicate.', stNormal);
+    SetStatus('Select or highlight a single remote file to duplicate.', stNormal);
+    Exit;
+  end;
+  if Entry.IsDirectory then
+  begin
+    SetStatus('Duplicate this is available only for files.', stNormal);
     Exit;
   end;
   Names := TStringList.Create;
   try
     FRemotePane.GetAllNames(Names);
-    NewName := MakeDuplicateName(Entry.Name, Entry.IsDirectory, Names);
-    if Entry.IsDirectory then
-    begin
-      SourcePath := CombineRemoteDirectory(FRemotePath, Entry.Name);
-      TargetPath := CombineRemoteDirectory(FRemotePath, NewName);
-    end
-    else
-    begin
-      SourcePath := CombineRemotePath(FRemotePath, Entry.Name);
-      TargetPath := CombineRemotePath(FRemotePath, NewName);
-    end;
-    Worker := TDuplicateWorker.CreateRemote(FConnectedSite, SourcePath, TargetPath,
-      Entry.IsDirectory);
+    NewName := MakeDuplicateName(Entry.Name, False, Names);
+    SourcePath := CombineRemotePath(FRemotePath, Entry.Name);
+    TargetPath := CombineRemotePath(FRemotePath, NewName);
+    Worker := TDuplicateWorker.CreateRemote(FConnectedSite, SourcePath, TargetPath);
     StartDuplicateWorker(Worker, 'Duplicating remote "' + Entry.Name + '"...', True);
   finally
     Names.Free;

@@ -891,7 +891,9 @@ begin
   FMenuMode := 2;
   FMenu.ClearItems;
   EnabledNow := FLocal or FConnected;
-  CanDuplicate := EnabledNow and SingleItemTarget(DupEntry);
+  CanDuplicate := False;
+  if EnabledNow and SingleItemTarget(DupEntry) then
+    CanDuplicate := not DupEntry.IsDirectory;
   FMenu.AddItem('New folder', 206, '', False, EnabledNow);
   FMenu.AddItem('Rename', 207, '', False, EnabledNow);
   FMenu.AddItem('Duplicate this', 209, '', False, CanDuplicate);
