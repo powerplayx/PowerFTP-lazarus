@@ -1,5 +1,13 @@
 # Agent instructions — PowerFTP-lazarus
 
+## Always publish updates (required)
+
+After every completed and verified update in this repository (source, docs, installer, build
+artifacts, or agent instructions), immediately commit it to `main` and push to `origin`.
+Do not wait for the user to ask for an upload. When the update changes the app version, create
+and push the matching `v<version>` tag as well. State the commit, branch, tag (if any), and
+that the working tree is clean in the final reply.
+
 ## PowerFTP Kotlin parity (required)
 
 `C:\Works\PowerFTP\PowerFTP-kotlin` is the Android port of this app and is controlled by a
