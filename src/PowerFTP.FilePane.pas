@@ -46,6 +46,7 @@ type
     FOnDuplicateRequest: TFilePaneNotifyEvent;
     FOnCopyToRequest: TFilePaneNotifyEvent;
     FOnMoveToRequest: TFilePaneNotifyEvent;
+    FOnZipRequest: TFilePaneNotifyEvent;
     FOnDeleteRequest: TFilePaneNotifyEvent;
     FOnPermissionRequest: TFilePaneNotifyEvent;
     FOnActivateEntry: TFilePaneEntryEvent;
@@ -65,6 +66,7 @@ type
     procedure DuplicateClicked(Sender: TObject);
     procedure CopyToClicked(Sender: TObject);
     procedure MoveToClicked(Sender: TObject);
+    procedure ZipClicked(Sender: TObject);
     procedure DeleteClicked(Sender: TObject);
     procedure PermissionClicked(Sender: TObject);
     procedure ListItemActivate(Entry: TFileEntry);
@@ -120,6 +122,7 @@ type
     property OnDuplicateRequest: TFilePaneNotifyEvent read FOnDuplicateRequest write FOnDuplicateRequest;
     property OnCopyToRequest: TFilePaneNotifyEvent read FOnCopyToRequest write FOnCopyToRequest;
     property OnMoveToRequest: TFilePaneNotifyEvent read FOnMoveToRequest write FOnMoveToRequest;
+    property OnZipRequest: TFilePaneNotifyEvent read FOnZipRequest write FOnZipRequest;
     property OnDeleteRequest: TFilePaneNotifyEvent read FOnDeleteRequest write FOnDeleteRequest;
     property OnPermissionRequest: TFilePaneNotifyEvent read FOnPermissionRequest write FOnPermissionRequest;
     property OnActivateEntry: TFilePaneEntryEvent read FOnActivateEntry write FOnActivateEntry;
@@ -848,6 +851,12 @@ begin
     FOnMoveToRequest(Self);
 end;
 
+procedure TFilePane.ZipClicked(Sender: TObject);
+begin
+  if Assigned(FOnZipRequest) then
+    FOnZipRequest(Self);
+end;
+
 procedure TFilePane.DeleteClicked(Sender: TObject);
 begin
   if Assigned(FOnDeleteRequest) then
@@ -919,6 +928,7 @@ begin
   begin
     FMenu.AddItem('Copy to', 210, '', False, HasActionSelection);
     FMenu.AddItem('Move to', 211, '', False, HasActionSelection);
+    FMenu.AddItem('Zip this', 212, '', False, HasActionSelection);
   end;
   FMenu.AddItem('Delete', 208, '', False, EnabledNow);
   FMenu.AddSeparator;
@@ -977,6 +987,7 @@ begin
       209: DuplicateClicked(nil);
       210: CopyToClicked(nil);
       211: MoveToClicked(nil);
+      212: ZipClicked(nil);
     end;
     Exit;
   end;

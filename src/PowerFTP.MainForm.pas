@@ -41,6 +41,7 @@ type
     FPermissionThread: TThread;
     FDuplicateThread: TThread;
     FLocalTransferThread: TThread;
+    FZipThread: TThread;
     FServerForm: TServerForm;
     FTimer: TTimer;
     FSiteMenu, FPanesMenu: TMenuPopup;
@@ -85,6 +86,7 @@ type
     procedure UpdateDeleteProgress(AWorker: TThread);
     procedure UpdateDuplicateProgress(AWorker: TThread);
     procedure UpdateLocalTransferProgress(AWorker: TThread);
+    procedure UpdateZipProgress(AWorker: TThread);
     procedure UpdatePropertiesProgress(AWorker: TThread);
     procedure CancelWaitClicked(Sender: TObject);
     function ReconnectRemoteClient: Boolean;
@@ -98,6 +100,8 @@ type
     procedure CheckDuplicateFinished;
     procedure StartLocalTransferWorker(AWorker: TThread; const AMessage: string);
     procedure CheckLocalTransferFinished;
+    procedure StartZipWorker(AWorker: TThread; const AMessage: string);
+    procedure CheckZipFinished;
     procedure StartPermissionWorker(AWorker: TThread; const AMessage: string);
     procedure CheckPermissionsFinished;
     procedure StartPropertiesWorker(AWorker: TThread; const AMessage: string);
@@ -137,6 +141,7 @@ type
     procedure PaneDuplicate(Sender: TObject);
     procedure PaneCopyTo(Sender: TObject);
     procedure PaneMoveTo(Sender: TObject);
+    procedure PaneZipRequest(Sender: TObject);
     procedure PaneDelete(Sender: TObject);
     procedure PanePermissions(Sender: TObject);
     procedure PaneProperties(Sender: TObject);
@@ -154,6 +159,7 @@ type
     procedure LocalCopyTo;
     procedure LocalMoveTo;
     procedure LocalCopyMove(AMove: Boolean);
+    procedure LocalZip;
     procedure LocalDelete;
     procedure RemoteDelete;
     procedure LocalProperties;
@@ -197,7 +203,7 @@ uses
   PowerFTP.FileListView, PowerFTP.FileOps, PowerFTP.RowList,
   PowerFTP.Dialogs, PowerFTP.SiteEditorForm, PowerFTP.SitesForm,
   PowerFTP.SettingsForm, PowerFTP.QueueForm, PowerFTP.TreeForm,
-  PowerFTP.Server, SyncObjs;
+  PowerFTP.Server, SyncObjs, Zipper;
 
 const
   CmdSiteNew = 900;
@@ -286,6 +292,39 @@ type
     procedure GetProgress(out AProcessed: Integer);
     property MoveMode: Boolean read FMove;
     property SourceCount: Integer read FSourceCount;
+  end;
+
+  TZipWorker = class(TThread)
+  private
+    FSourcePaths: TStringList;
+    FTargetPath, FTempPath: string;
+    FErrors: TStringList;
+    FLock: TCriticalSection;
+    FCancelRequested: Boolean;
+    FZipper: TZipper;
+    FCurrentFile: string;
+    FPercent: Double;
+    FItemsDone, FItemsTotal: Integer;
+    FCompleted: Boolean;
+    function IsCancelled: Boolean;
+    function AddItems(const DiskPath, ArchivePath: string; Depth: Integer): Boolean;
+    function ChooseTempPath: string;
+    procedure AddZipFile(const DiskPath, ArchivePath: string);
+    procedure AddZipDirectory(const DiskPath, ArchivePath: string);
+    procedure ZipStartFile(Sender: TObject; const AFileName: String);
+    procedure ZipProgress(Sender: TObject; const Pct: Double);
+    procedure ZipEndFile(Sender: TObject; const Ratio: Double);
+  protected
+    procedure Execute; override;
+  public
+    constructor CreateZip(const ASources: TStrings; const ATargetZip: string);
+    destructor Destroy; override;
+    function TakeErrors: TStringList;
+    procedure RequestCancel;
+    procedure GetProgress(out ACurrentFile: string; out APercent: Double;
+      out AItemsDone, AItemsTotal: Integer; out ACancelled: Boolean);
+    property TargetPath: string read FTargetPath;
+    property Completed: Boolean read FCompleted;
   end;
 
 constructor TDeleteWorker.CreateLocal(APaths: TStrings);
@@ -723,6 +762,293 @@ begin
         FErrors.Add(SourcePath + '  -  ' + E.Message);
     end;
     ItemDone;
+  end;
+end;
+
+constructor TZipWorker.CreateZip(const ASources: TStrings; const ATargetZip: string);
+begin
+  inherited Create(True);
+  FreeOnTerminate := False;
+  FSourcePaths := TStringList.Create;
+  if ASources <> nil then
+    FSourcePaths.Assign(ASources);
+  FTargetPath := ATargetZip;
+  FTempPath := '';
+  FErrors := TStringList.Create;
+  FLock := TCriticalSection.Create;
+  FCancelRequested := False;
+  FZipper := nil;
+  FCurrentFile := '';
+  FPercent := 0;
+  FItemsDone := 0;
+  FItemsTotal := 0;
+  FCompleted := False;
+end;
+
+destructor TZipWorker.Destroy;
+begin
+  FSourcePaths.Free;
+  FErrors.Free;
+  FLock.Free;
+  inherited Destroy;
+end;
+
+function TZipWorker.TakeErrors: TStringList;
+begin
+  Result := FErrors;
+  FErrors := nil;
+end;
+
+function TZipWorker.IsCancelled: Boolean;
+begin
+  FLock.Enter;
+  try
+    Result := FCancelRequested;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TZipWorker.RequestCancel;
+begin
+  FLock.Enter;
+  try
+    FCancelRequested := True;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TZipWorker.GetProgress(out ACurrentFile: string; out APercent: Double;
+  out AItemsDone, AItemsTotal: Integer; out ACancelled: Boolean);
+begin
+  FLock.Enter;
+  try
+    ACurrentFile := FCurrentFile;
+    APercent := FPercent;
+    AItemsDone := FItemsDone;
+    AItemsTotal := FItemsTotal;
+    ACancelled := FCancelRequested;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TZipWorker.AddZipFile(const DiskPath, ArchivePath: string);
+begin
+  FZipper.Entries.AddFileEntry(DiskPath, ArchivePath);
+  FLock.Enter;
+  try
+    Inc(FItemsTotal);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TZipWorker.AddZipDirectory(const DiskPath, ArchivePath: string);
+var
+  Entry: TZipFileEntry;
+begin
+  Entry := FZipper.Entries.AddFileEntry(ExcludeTrailingPathDelimiter(DiskPath),
+    ArchivePath + '/');
+  Entry.Attributes := faDirectory;
+  FLock.Enter;
+  try
+    Inc(FItemsTotal);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TZipWorker.AddItems(const DiskPath, ArchivePath: string; Depth: Integer): Boolean;
+var
+  Info: TSearchRec;
+  Res: LongInt;
+  FullPath, ChildArchive: string;
+begin
+  Result := True;
+  if IsCancelled then
+    Exit(False);
+  if IsSymlink(DiskPath) then
+    Exit;
+  if DirectoryExists(DiskPath) then
+  begin
+    if Depth > 64 then
+    begin
+      FErrors.Add('Folder nesting is too deep: ' + DiskPath);
+      Exit;
+    end;
+    AddZipDirectory(DiskPath, ArchivePath);
+    Res := FindFirst(IncludeTrailingPathDelimiter(DiskPath) + '*', faAnyFile, Info);
+    if Res <> 0 then
+    begin
+      FErrors.Add('Could not read folder: ' + DiskPath);
+      Exit;
+    end;
+    try
+      while Res = 0 do
+      begin
+        if IsCancelled then
+          Exit(False);
+        if (Info.Name <> '.') and (Info.Name <> '..') then
+        begin
+          FullPath := IncludeTrailingPathDelimiter(DiskPath) + Info.Name;
+          ChildArchive := ArchivePath + '/' + Info.Name;
+          if not IsSymlink(FullPath) then
+          begin
+            if (Info.Attr and faDirectory) <> 0 then
+            begin
+              if not AddItems(FullPath, ChildArchive, Depth + 1) then
+                Exit(False);
+            end
+            else
+              AddZipFile(FullPath, ChildArchive);
+          end;
+        end;
+        Res := FindNext(Info);
+      end;
+    finally
+      FindClose(Info);
+    end;
+  end
+  else if FileExists(DiskPath) then
+    AddZipFile(DiskPath, ArchivePath)
+  else
+    FErrors.Add('The source no longer exists: ' + DiskPath);
+end;
+
+function TZipWorker.ChooseTempPath: string;
+var
+  Base, Candidate: string;
+  N, I: Integer;
+  Taken: Boolean;
+begin
+  Base := FTargetPath + '.pftmp';
+  N := 0;
+  repeat
+    if N = 0 then
+      Candidate := Base
+    else
+      Candidate := Base + IntToStr(N);
+    Taken := FileExists(Candidate) or DirectoryExists(Candidate);
+    if not Taken then
+      for I := 0 to FSourcePaths.Count - 1 do
+        if LocalPathsEqual(FSourcePaths[I], Candidate) then
+        begin
+          Taken := True;
+          Break;
+        end;
+    if not Taken then
+      Exit(Candidate);
+    Inc(N);
+  until N > 10000;
+  Result := Base;
+end;
+
+procedure TZipWorker.ZipStartFile(Sender: TObject; const AFileName: String);
+begin
+  FLock.Enter;
+  try
+    FCurrentFile := AFileName;
+    FPercent := 0;
+  finally
+    FLock.Leave;
+  end;
+  if IsCancelled and (FZipper <> nil) then
+    FZipper.Terminate;
+end;
+
+procedure TZipWorker.ZipProgress(Sender: TObject; const Pct: Double);
+begin
+  FLock.Enter;
+  try
+    FPercent := Pct;
+  finally
+    FLock.Leave;
+  end;
+  if IsCancelled and (FZipper <> nil) then
+    FZipper.Terminate;
+end;
+
+procedure TZipWorker.ZipEndFile(Sender: TObject; const Ratio: Double);
+begin
+  FLock.Enter;
+  try
+    Inc(FItemsDone);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TZipWorker.Execute;
+var
+  I: Integer;
+  SourcePath, ArchiveName: string;
+begin
+  FZipper := TZipper.Create;
+  try
+    FZipper.UseLanguageEncoding := True;
+    FZipper.OnStartFile := @ZipStartFile;
+    FZipper.OnProgress := @ZipProgress;
+    FZipper.OnEndFile := @ZipEndFile;
+    try
+      for I := 0 to FSourcePaths.Count - 1 do
+      begin
+        if IsCancelled then
+          Exit;
+        SourcePath := FSourcePaths[I];
+        ArchiveName := ExtractFileName(ExcludeTrailingPathDelimiter(SourcePath));
+        if ArchiveName = '' then
+          Continue;
+        if not AddItems(SourcePath, ArchiveName, 0) then
+          Exit;
+      end;
+      if IsCancelled then
+        Exit;
+      if FItemsTotal = 0 then
+      begin
+        FErrors.Add('No files or folders were added to the ZIP.');
+        Exit;
+      end;
+      FTempPath := ChooseTempPath;
+      FZipper.FileName := FTempPath;
+      FZipper.ZipAllFiles;
+      if IsCancelled then
+        Exit;
+      if not FileExists(FTempPath) then
+      begin
+        FErrors.Add('The ZIP file could not be created.');
+        Exit;
+      end;
+      if DirectoryExists(FTargetPath) then
+      begin
+        FErrors.Add('A folder already exists at the ZIP path: ' + FTargetPath);
+        Exit;
+      end;
+      if FileExists(FTargetPath) and not DeleteFile(FTargetPath) then
+      begin
+        FErrors.Add('Could not replace the existing file: ' + FTargetPath);
+        Exit;
+      end;
+      if not RenameFile(FTempPath, FTargetPath) then
+      begin
+        FErrors.Add('Could not move the new ZIP file into place: ' + FTargetPath);
+        Exit;
+      end;
+      FTempPath := '';
+      FCompleted := True;
+    except
+      on E: Exception do
+        FErrors.Add(E.Message);
+    end;
+  finally
+    if FZipper <> nil then
+    begin
+      FZipper.Free;
+      FZipper := nil;
+    end;
+    if (FTempPath <> '') and FileExists(FTempPath) then
+      DeleteFile(FTempPath);
   end;
 end;
 
@@ -1374,6 +1700,7 @@ begin
   FPropertiesThread := nil;
   FDuplicateThread := nil;
   FLocalTransferThread := nil;
+  FZipThread := nil;
   FStorage := TStorage.Create;
   LastErr := FStorage.LastError;
   HadSettings := FileExists(FStorage.SettingsFilePath);
@@ -1510,6 +1837,12 @@ begin
     FLocalTransferThread.Free;
     FLocalTransferThread := nil;
   end;
+  if FZipThread <> nil then
+  begin
+    FZipThread.WaitFor;
+    FZipThread.Free;
+    FZipThread := nil;
+  end;
   if FServerForm <> nil then
     FreeAndNil(FServerForm);
   DisconnectCurrent;
@@ -1633,6 +1966,7 @@ begin
   FLocalPane.OnDuplicateRequest := @PaneDuplicate;
   FLocalPane.OnCopyToRequest := @PaneCopyTo;
   FLocalPane.OnMoveToRequest := @PaneMoveTo;
+  FLocalPane.OnZipRequest := @PaneZipRequest;
   FLocalPane.OnDeleteRequest := @PaneDelete;
   FLocalPane.OnPropertiesRequest := @PaneProperties;
   FLocalPane.OnActivateEntry := @PaneActivate;
@@ -2351,6 +2685,32 @@ begin
   SetWaitMessage(Msg);
 end;
 
+procedure TPowerFTPMainForm.UpdateZipProgress(AWorker: TThread);
+var
+  Worker: TZipWorker;
+  CurrentFile, Msg: string;
+  Percent: Double;
+  Done, Total: Integer;
+  Cancelled: Boolean;
+begin
+  if AWorker = nil then
+    Exit;
+  Worker := TZipWorker(AWorker);
+  Worker.GetProgress(CurrentFile, Percent, Done, Total, Cancelled);
+  if Cancelled then
+    Msg := 'Cancelling ZIP creation... Please wait.'
+  else if Total = 0 then
+    Msg := 'Preparing ZIP... (' + OperationElapsedText + ').'
+  else if CurrentFile <> '' then
+    Msg := 'Creating ZIP... ' + CurrentFile + ' ' + IntToStr(Round(Percent)) +
+      '% (' + IntToStr(Done) + ' of ' + IntToStr(Total) + ' items, ' +
+      OperationElapsedText + ').'
+  else
+    Msg := 'Creating ZIP... ' + IntToStr(Done) + ' of ' + IntToStr(Total) +
+      ' items (' + OperationElapsedText + ').';
+  SetWaitMessage(Msg);
+end;
+
 procedure TPowerFTPMainForm.UpdatePropertiesProgress(AWorker: TThread);
 var
   Worker: TPropertiesWorker;
@@ -2380,6 +2740,7 @@ var
   PermissionWorker: TPremissionWorker;
   DeleteWorker: TDeleteWorker;
   DuplicateWorker: TDuplicateWorker;
+  ZipWorker: TZipWorker;
   PropertiesWorker: TPropertiesWorker;
 begin
   if FPermissionThread <> nil then
@@ -2419,6 +2780,17 @@ begin
       SetWaitMessage('Cancelling... Please wait.')
     else
       SetWaitMessage('Cancelling... waiting for the current server command. Please wait.');
+    Exit;
+  end;
+  if FZipThread <> nil then
+  begin
+    ZipWorker := TZipWorker(FZipThread);
+    if ZipWorker.Finished then
+      Exit;
+    ZipWorker.RequestCancel;
+    if FWaitCancelBtn <> nil then
+      FWaitCancelBtn.Enabled := False;
+    SetWaitMessage('Cancelling ZIP creation... waiting for the current file. Please wait.');
     Exit;
   end;
   if FPropertiesThread <> nil then
@@ -2755,6 +3127,79 @@ begin
       else
         SetStatus('Copied ' + IntToStr(Processed) + ' local items.', stSuccess);
     end;
+  finally
+    Errors.Free;
+  end;
+end;
+
+procedure TPowerFTPMainForm.StartZipWorker(AWorker: TThread; const AMessage: string);
+begin
+  if AWorker = nil then
+    Exit;
+  BeginOperation(AMessage, True);
+  FZipThread := AWorker;
+  try
+    AWorker.Start;
+  except
+    FZipThread := nil;
+    AWorker.Free;
+    EndOperation;
+    raise;
+  end;
+end;
+
+procedure TPowerFTPMainForm.CheckZipFinished;
+var
+  Worker: TZipWorker;
+  Errors: TStringList;
+  CurrentFile, ErrorTitle, ErrorText, TargetName: string;
+  Percent: Double;
+  Done, Total: Integer;
+  Cancelled, Completed: Boolean;
+begin
+  if FZipThread = nil then
+    Exit;
+  Worker := TZipWorker(FZipThread);
+  if not Worker.Finished then
+  begin
+    UpdateZipProgress(FZipThread);
+    Exit;
+  end;
+  FZipThread := nil;
+  Worker.WaitFor;
+  Worker.GetProgress(CurrentFile, Percent, Done, Total, Cancelled);
+  Errors := Worker.TakeErrors;
+  TargetName := ExtractFileName(Worker.TargetPath);
+  Completed := Worker.Completed;
+  Worker.Free;
+  EndOperation;
+  try
+    LoadLocal(FLocalPath, False, False, False);
+    if FLocalPane.Visible then
+      FLocalPane.FocusList;
+    if Cancelled then
+      SetStatus('ZIP creation cancelled.', stNormal)
+    else if Errors.Count > 0 then
+    begin
+      if Completed then
+        ErrorTitle := 'ZIP created with some skipped items'
+      else
+        ErrorTitle := 'Could not create the ZIP';
+      if Errors.Count = 1 then
+        ErrorText := Errors[0]
+      else
+        ErrorText := Errors[0] + LineEnding + LineEnding + '... and ' +
+          IntToStr(Errors.Count - 1) + ' more error(s).';
+      ShowErrorDialog(ErrorTitle, ErrorText);
+      if Completed then
+        SetStatus('ZIP created, but some items were skipped.', stError)
+      else
+        SetStatus('Could not create the ZIP.', stError);
+    end
+    else if Completed then
+      SetStatus('Created "' + TargetName + '".', stSuccess)
+    else
+      SetStatus('Could not create the ZIP.', stError);
   finally
     Errors.Free;
   end;
@@ -3541,6 +3986,12 @@ begin
     LocalMoveTo;
 end;
 
+procedure TPowerFTPMainForm.PaneZipRequest(Sender: TObject);
+begin
+  if TFilePane(Sender).LocalMode then
+    LocalZip;
+end;
+
 procedure TPowerFTPMainForm.PaneDelete(Sender: TObject);
 begin
   if TFilePane(Sender).LocalMode then
@@ -4054,6 +4505,98 @@ begin
       StartLocalTransferWorker(Worker, 'Moving local items...')
     else
       StartLocalTransferWorker(Worker, 'Copying local items...');
+  finally
+    Sources.Free;
+    Entries.Free;
+  end;
+end;
+
+function ZipStemForName(const AName: string; AIsDirectory: Boolean): string;
+var
+  DotPos: Integer;
+begin
+  Result := AName;
+  if not AIsDirectory then
+  begin
+    DotPos := LastDelimiter('.', AName);
+    if DotPos > 1 then
+      Result := Copy(AName, 1, DotPos - 1);
+  end;
+  if Result = '' then
+    Result := AName;
+end;
+
+procedure TPowerFTPMainForm.LocalZip;
+var
+  Entries: TList;
+  Sources: TStringList;
+  I: Integer;
+  Entry: TFileEntry;
+  SourcePath, TargetZip, ZipName, DefaultName, Err: string;
+  Worker: TZipWorker;
+begin
+  if not DirectoryExists(FLocalPath) then
+  begin
+    SetStatus('The local folder is not available.', stError);
+    Exit;
+  end;
+  Entries := TList.Create;
+  Sources := TStringList.Create;
+  try
+    FLocalPane.GetActionEntries(Entries);
+    for I := 0 to Entries.Count - 1 do
+    begin
+      Entry := TFileEntry(Entries[I]);
+      SourcePath := IncludeTrailingPathDelimiter(FLocalPath) + Entry.Name;
+      if FileExists(SourcePath) or DirectoryExists(SourcePath) then
+        Sources.Add(SourcePath);
+    end;
+    if Sources.Count = 0 then
+    begin
+      SetStatus('Select or highlight one or more local items to ZIP.', stNormal);
+      Exit;
+    end;
+    Entry := TFileEntry(Entries[0]);
+    DefaultName := ZipStemForName(Entry.Name, Entry.IsDirectory) + '.zip';
+    if not InputDialog('Zip this',
+      'Enter a ZIP file name for the selected items:' + LineEnding + FLocalPath,
+      DefaultName, 'Create', ZipName) then
+      Exit;
+    ZipName := Trim(ZipName);
+    if ZipName = '' then
+    begin
+      ShowErrorDialog('ZIP file name', 'Enter a file name for the ZIP.');
+      Exit;
+    end;
+    if (Length(ZipName) < 4) or
+      (not SameText(Copy(ZipName, Length(ZipName) - 3, 4), '.zip')) then
+      ZipName := ZipName + '.zip';
+    if not ValidateLocalName(ZipName, Err) then
+    begin
+      ShowErrorDialog('ZIP file name', Err);
+      Exit;
+    end;
+    TargetZip := IncludeTrailingPathDelimiter(FLocalPath) + ZipName;
+    for I := 0 to Sources.Count - 1 do
+      if LocalPathsEqual(Sources[I], TargetZip) then
+      begin
+        ShowErrorDialog('Cannot overwrite the source',
+          'The ZIP file cannot be one of the items being zipped.');
+        Exit;
+      end;
+    if DirectoryExists(TargetZip) then
+    begin
+      ShowErrorDialog('Already exists',
+        'A folder named "' + ZipName + '" already exists in this folder.');
+      Exit;
+    end;
+    if FileExists(TargetZip) then
+      if not ConfirmDialog('Overwrite existing ZIP?',
+        'A file named "' + ZipName + '" already exists in this folder. Overwrite it?',
+        'Overwrite', True) then
+        Exit;
+    Worker := TZipWorker.CreateZip(Sources, TargetZip);
+    StartZipWorker(Worker, 'Creating "' + ZipName + '"...');
   finally
     Sources.Free;
     Entries.Free;
@@ -4946,6 +5489,8 @@ begin
       CheckDuplicateFinished
     else if FLocalTransferThread <> nil then
       CheckLocalTransferFinished
+    else if FZipThread <> nil then
+      CheckZipFinished
     else
       CheckDeleteFinished;
     Exit;

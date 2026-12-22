@@ -40,8 +40,10 @@ Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
 - **File management** — New folder, Rename, Duplicate this and recursive Delete for both panes,
   from the pane buttons or the right-click menu. **Duplicate this** is available for a single
   file (checked or highlighted) and creates a copy named `name - Copy.ext` in the same folder.
-  The local pane's context menu also has **Copy to** and **Move to** actions for one or more
-  selected files or folders, with a folder picker and overwrite confirmation.
+  The local pane's context menu also has **Copy to**, **Move to**, and **Zip this** actions for
+  one or more selected files or folders. Copy/Move use a folder picker and overwrite confirmation;
+  Zip asks for a ZIP name, includes nested and empty folders, confirms overwrites, and can be
+  cancelled.
   Background deletions show live progress and can be cancelled; local read-only failures are
   reported without stopping the rest.
 - **Remote permissions** — set an octal permission mode on checked or highlighted remote files
@@ -123,8 +125,8 @@ override either. To package an existing `dist\PowerFTP.exe` without recompiling:
 build-msi.bat -SkipBuild -WixDir "C:\Program Files (x86)\WiX Toolset v3.14\bin"
 ```
 
-The result is `dist\PowerFTP-1.20-win64.msi`. Installation requires elevation. This build reports
-version 1.20 (0.93 + build 27/100). The upstream feature baseline remains v0.9.3. Neither the
+The result is `dist\PowerFTP-1.21-win64.msi`. Installation requires elevation. This build reports
+version 1.21 (0.93 + build 28/100). The upstream feature baseline remains v0.9.3. Neither the
 executable nor the MSI is code-signed, so sign both with your own certificate before public
 distribution.
 
