@@ -34,13 +34,14 @@ type
   protected
     procedure KeyDown(var Key: Word; Shift: TShiftState); override;
   public
-    constructor Create(AOwner: TComponent; ALocal: Boolean; AClient: TObject; const AInitialPath: string);
+    constructor Create(AOwner: TComponent; ALocal: Boolean; AClient: TObject;
+      const AInitialPath: string; const ASubtitle: string = '');
     destructor Destroy; override;
     property SelectedPath: string read FSelectedPath;
   end;
 
 function FolderTreeDialog(AOwner: TComponent; ALocal: Boolean; AClient: TObject;
-  const AInitialPath: string; out APath: string): Boolean;
+  const AInitialPath: string; out APath: string; const ASubtitle: string = ''): Boolean;
 
 implementation
 
@@ -49,12 +50,12 @@ uses
   PowerFTP.Theme, PowerFTP.Controls, PowerFTP.FileOps, PowerFTP.FTPClient;
 
 function FolderTreeDialog(AOwner: TComponent; ALocal: Boolean; AClient: TObject;
-  const AInitialPath: string; out APath: string): Boolean;
+  const AInitialPath: string; out APath: string; const ASubtitle: string): Boolean;
 var
   F: TTreeForm;
 begin
   APath := '';
-  F := TTreeForm.Create(AOwner, ALocal, AClient, AInitialPath);
+  F := TTreeForm.Create(AOwner, ALocal, AClient, AInitialPath, ASubtitle);
   try
     Result := F.ShowModal = mrOk;
     if Result then
@@ -64,7 +65,8 @@ begin
   end;
 end;
 
-constructor TTreeForm.Create(AOwner: TComponent; ALocal: Boolean; AClient: TObject; const AInitialPath: string);
+constructor TTreeForm.Create(AOwner: TComponent; ALocal: Boolean; AClient: TObject;
+  const AInitialPath: string; const ASubtitle: string);
 var
   P: TThemePalette;
 begin
@@ -113,7 +115,10 @@ begin
   FSubtitleLabel.Font.Name := UiFontName;
   FSubtitleLabel.Font.Size := Round(9.5 * GuiScale);
   FSubtitleLabel.Font.Color := P.TextMuted;
-  FSubtitleLabel.Caption := 'Expand folders and select one to open in this pane.';
+  if ASubtitle <> '' then
+    FSubtitleLabel.Caption := ASubtitle
+  else
+    FSubtitleLabel.Caption := 'Expand folders and select one to open in this pane.';
   FSubtitleLabel.SetBounds(Px(26), Px(52), Px(600), Px(22));
 
   FTree := TTreeView.Create(Self);

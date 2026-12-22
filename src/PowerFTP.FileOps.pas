@@ -24,6 +24,7 @@ function LocalDefaultDirectory: string;
 function LocalPathForDisplay(const Path: string): string;
 procedure ScanLocalTree(const Root: string; Result: TLocalPathList; out Error: string);
 function CopyLocalPath(const Source, Target: string; Errors: TStrings): Boolean;
+function MoveLocalPath(const Source, Target: string; Errors: TStrings): Boolean;
 function DeleteLocalPaths(Paths: TStrings; Errors: TStrings;
   OnDeleted: TPathItemEvent = nil; IsCancelled: TPathCancelEvent = nil): Boolean;
 function DeleteLocalPath(const Path: string; Errors: TStrings;
@@ -400,6 +401,13 @@ begin
       end;
     end;
   end;
+end;
+
+function MoveLocalPath(const Source, Target: string; Errors: TStrings): Boolean;
+begin
+  Result := CopyLocalPath(Source, Target, Errors);
+  if Result then
+    Result := DeleteLocalPath(Source, Errors);
 end;
 
 function DeleteSinglePath(const Path: string; Errors: TStrings): Boolean;

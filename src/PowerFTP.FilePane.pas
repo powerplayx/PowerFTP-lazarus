@@ -44,6 +44,8 @@ type
     FOnNewFolderRequest: TFilePaneNotifyEvent;
     FOnRenameRequest: TFilePaneNotifyEvent;
     FOnDuplicateRequest: TFilePaneNotifyEvent;
+    FOnCopyToRequest: TFilePaneNotifyEvent;
+    FOnMoveToRequest: TFilePaneNotifyEvent;
     FOnDeleteRequest: TFilePaneNotifyEvent;
     FOnPermissionRequest: TFilePaneNotifyEvent;
     FOnActivateEntry: TFilePaneEntryEvent;
@@ -61,6 +63,8 @@ type
     procedure NewClicked(Sender: TObject);
     procedure RenameClicked(Sender: TObject);
     procedure DuplicateClicked(Sender: TObject);
+    procedure CopyToClicked(Sender: TObject);
+    procedure MoveToClicked(Sender: TObject);
     procedure DeleteClicked(Sender: TObject);
     procedure PermissionClicked(Sender: TObject);
     procedure ListItemActivate(Entry: TFileEntry);
@@ -114,6 +118,8 @@ type
     property OnNewFolderRequest: TFilePaneNotifyEvent read FOnNewFolderRequest write FOnNewFolderRequest;
     property OnRenameRequest: TFilePaneNotifyEvent read FOnRenameRequest write FOnRenameRequest;
     property OnDuplicateRequest: TFilePaneNotifyEvent read FOnDuplicateRequest write FOnDuplicateRequest;
+    property OnCopyToRequest: TFilePaneNotifyEvent read FOnCopyToRequest write FOnCopyToRequest;
+    property OnMoveToRequest: TFilePaneNotifyEvent read FOnMoveToRequest write FOnMoveToRequest;
     property OnDeleteRequest: TFilePaneNotifyEvent read FOnDeleteRequest write FOnDeleteRequest;
     property OnPermissionRequest: TFilePaneNotifyEvent read FOnPermissionRequest write FOnPermissionRequest;
     property OnActivateEntry: TFilePaneEntryEvent read FOnActivateEntry write FOnActivateEntry;
@@ -830,6 +836,18 @@ begin
     FOnDuplicateRequest(Self);
 end;
 
+procedure TFilePane.CopyToClicked(Sender: TObject);
+begin
+  if Assigned(FOnCopyToRequest) then
+    FOnCopyToRequest(Self);
+end;
+
+procedure TFilePane.MoveToClicked(Sender: TObject);
+begin
+  if Assigned(FOnMoveToRequest) then
+    FOnMoveToRequest(Self);
+end;
+
 procedure TFilePane.DeleteClicked(Sender: TObject);
 begin
   if Assigned(FOnDeleteRequest) then
@@ -897,6 +915,11 @@ begin
   FMenu.AddItem('New folder', 206, '', False, EnabledNow);
   FMenu.AddItem('Rename', 207, '', False, EnabledNow);
   FMenu.AddItem('Duplicate this', 209, '', False, CanDuplicate);
+  if FLocal then
+  begin
+    FMenu.AddItem('Copy to', 210, '', False, HasActionSelection);
+    FMenu.AddItem('Move to', 211, '', False, HasActionSelection);
+  end;
   FMenu.AddItem('Delete', 208, '', False, EnabledNow);
   FMenu.AddSeparator;
   if Trim(FFilterText) <> '' then
@@ -952,6 +975,8 @@ begin
       207: RenameClicked(nil);
       208: DeleteClicked(nil);
       209: DuplicateClicked(nil);
+      210: CopyToClicked(nil);
+      211: MoveToClicked(nil);
     end;
     Exit;
   end;

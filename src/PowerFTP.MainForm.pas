@@ -40,6 +40,7 @@ type
     FDeleteThread: TThread;
     FPermissionThread: TThread;
     FDuplicateThread: TThread;
+    FLocalTransferThread: TThread;
     FServerForm: TServerForm;
     FTimer: TTimer;
     FSiteMenu, FPanesMenu: TMenuPopup;
@@ -83,6 +84,7 @@ type
     procedure UpdatePermissionProgress(AWorker: TThread);
     procedure UpdateDeleteProgress(AWorker: TThread);
     procedure UpdateDuplicateProgress(AWorker: TThread);
+    procedure UpdateLocalTransferProgress(AWorker: TThread);
     procedure UpdatePropertiesProgress(AWorker: TThread);
     procedure CancelWaitClicked(Sender: TObject);
     function ReconnectRemoteClient: Boolean;
@@ -94,6 +96,8 @@ type
     procedure StartDuplicateWorker(AWorker: TThread; const AMessage: string;
       ACanCancel: Boolean);
     procedure CheckDuplicateFinished;
+    procedure StartLocalTransferWorker(AWorker: TThread; const AMessage: string);
+    procedure CheckLocalTransferFinished;
     procedure StartPermissionWorker(AWorker: TThread; const AMessage: string);
     procedure CheckPermissionsFinished;
     procedure StartPropertiesWorker(AWorker: TThread; const AMessage: string);
@@ -131,6 +135,8 @@ type
     procedure PaneNewFolder(Sender: TObject);
     procedure PaneRename(Sender: TObject);
     procedure PaneDuplicate(Sender: TObject);
+    procedure PaneCopyTo(Sender: TObject);
+    procedure PaneMoveTo(Sender: TObject);
     procedure PaneDelete(Sender: TObject);
     procedure PanePermissions(Sender: TObject);
     procedure PaneProperties(Sender: TObject);
@@ -145,6 +151,9 @@ type
     procedure RemoteRename;
     procedure LocalDuplicate;
     procedure RemoteDuplicate;
+    procedure LocalCopyTo;
+    procedure LocalMoveTo;
+    procedure LocalCopyMove(AMove: Boolean);
     procedure LocalDelete;
     procedure RemoteDelete;
     procedure LocalProperties;
@@ -255,6 +264,28 @@ type
     property IsLocal: Boolean read FIsLocal;
     property SourcePath: string read FSourcePath;
     property TargetPath: string read FTargetPath;
+  end;
+
+  TLocalTransferWorker = class(TThread)
+  private
+    FSourcePaths: TStringList;
+    FDestination: string;
+    FMove: Boolean;
+    FSourceCount: Integer;
+    FErrors: TStringList;
+    FLock: TCriticalSection;
+    FProgressCount: Integer;
+    procedure ItemDone;
+  protected
+    procedure Execute; override;
+  public
+    constructor CreateLocal(const ASources: TStrings; const ADestination: string;
+      AMove: Boolean);
+    destructor Destroy; override;
+    function TakeErrors: TStringList;
+    procedure GetProgress(out AProcessed: Integer);
+    property MoveMode: Boolean read FMove;
+    property SourceCount: Integer read FSourceCount;
   end;
 
 constructor TDeleteWorker.CreateLocal(APaths: TStrings);
@@ -619,6 +650,79 @@ begin
       end;
       Client.Free;
     end;
+  end;
+end;
+
+constructor TLocalTransferWorker.CreateLocal(const ASources: TStrings;
+  const ADestination: string; AMove: Boolean);
+begin
+  inherited Create(True);
+  FreeOnTerminate := False;
+  FSourcePaths := TStringList.Create;
+  if ASources <> nil then
+    FSourcePaths.Assign(ASources);
+  FDestination := ADestination;
+  FMove := AMove;
+  FSourceCount := FSourcePaths.Count;
+  FErrors := TStringList.Create;
+  FLock := TCriticalSection.Create;
+  FProgressCount := 0;
+end;
+
+destructor TLocalTransferWorker.Destroy;
+begin
+  FSourcePaths.Free;
+  FErrors.Free;
+  FLock.Free;
+  inherited Destroy;
+end;
+
+function TLocalTransferWorker.TakeErrors: TStringList;
+begin
+  Result := FErrors;
+  FErrors := nil;
+end;
+
+procedure TLocalTransferWorker.GetProgress(out AProcessed: Integer);
+begin
+  FLock.Enter;
+  try
+    AProcessed := FProgressCount;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TLocalTransferWorker.ItemDone;
+begin
+  FLock.Enter;
+  try
+    Inc(FProgressCount);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TLocalTransferWorker.Execute;
+var
+  I: Integer;
+  SourcePath, TargetName, TargetPath: string;
+begin
+  for I := 0 to FSourcePaths.Count - 1 do
+  begin
+    SourcePath := FSourcePaths[I];
+    TargetName := ExtractFileName(ExcludeTrailingPathDelimiter(SourcePath));
+    TargetPath := IncludeTrailingPathDelimiter(FDestination) + TargetName;
+    try
+      if FMove then
+        MoveLocalPath(SourcePath, TargetPath, FErrors)
+      else
+        CopyLocalPath(SourcePath, TargetPath, FErrors);
+    except
+      on E: Exception do
+        FErrors.Add(SourcePath + '  -  ' + E.Message);
+    end;
+    ItemDone;
   end;
 end;
 
@@ -1269,6 +1373,7 @@ begin
   FPermissionThread := nil;
   FPropertiesThread := nil;
   FDuplicateThread := nil;
+  FLocalTransferThread := nil;
   FStorage := TStorage.Create;
   LastErr := FStorage.LastError;
   HadSettings := FileExists(FStorage.SettingsFilePath);
@@ -1399,6 +1504,12 @@ begin
     FDuplicateThread.Free;
     FDuplicateThread := nil;
   end;
+  if FLocalTransferThread <> nil then
+  begin
+    FLocalTransferThread.WaitFor;
+    FLocalTransferThread.Free;
+    FLocalTransferThread := nil;
+  end;
   if FServerForm <> nil then
     FreeAndNil(FServerForm);
   DisconnectCurrent;
@@ -1520,6 +1631,8 @@ begin
   FLocalPane.OnNewFolderRequest := @PaneNewFolder;
   FLocalPane.OnRenameRequest := @PaneRename;
   FLocalPane.OnDuplicateRequest := @PaneDuplicate;
+  FLocalPane.OnCopyToRequest := @PaneCopyTo;
+  FLocalPane.OnMoveToRequest := @PaneMoveTo;
   FLocalPane.OnDeleteRequest := @PaneDelete;
   FLocalPane.OnPropertiesRequest := @PaneProperties;
   FLocalPane.OnActivateEntry := @PaneActivate;
@@ -2219,6 +2332,25 @@ begin
   SetWaitMessage(Msg);
 end;
 
+procedure TPowerFTPMainForm.UpdateLocalTransferProgress(AWorker: TThread);
+var
+  Worker: TLocalTransferWorker;
+  Processed: Integer;
+  Verb, Msg: string;
+begin
+  if AWorker = nil then
+    Exit;
+  Worker := TLocalTransferWorker(AWorker);
+  Worker.GetProgress(Processed);
+  if Worker.MoveMode then
+    Verb := 'Moving'
+  else
+    Verb := 'Copying';
+  Msg := Verb + ' local items... ' + IntToStr(Processed) + ' of ' +
+    IntToStr(Worker.SourceCount) + ' processed (' + OperationElapsedText + ').';
+  SetWaitMessage(Msg);
+end;
+
 procedure TPowerFTPMainForm.UpdatePropertiesProgress(AWorker: TThread);
 var
   Worker: TPropertiesWorker;
@@ -2543,6 +2675,86 @@ begin
     end
     else
       SetStatus('Duplicated item as "' + TargetName + '".', stSuccess);
+  finally
+    Errors.Free;
+  end;
+end;
+
+procedure TPowerFTPMainForm.StartLocalTransferWorker(AWorker: TThread;
+  const AMessage: string);
+begin
+  if AWorker = nil then
+    Exit;
+  BeginOperation(AMessage, False);
+  FLocalTransferThread := AWorker;
+  try
+    AWorker.Start;
+  except
+    FLocalTransferThread := nil;
+    AWorker.Free;
+    EndOperation;
+    raise;
+  end;
+end;
+
+procedure TPowerFTPMainForm.CheckLocalTransferFinished;
+var
+  Worker: TLocalTransferWorker;
+  Errors: TStringList;
+  Moved: Boolean;
+  Processed: Integer;
+  ErrorTitle, ErrorText: string;
+begin
+  if FLocalTransferThread = nil then
+    Exit;
+  Worker := TLocalTransferWorker(FLocalTransferThread);
+  if not Worker.Finished then
+  begin
+    UpdateLocalTransferProgress(FLocalTransferThread);
+    Exit;
+  end;
+  FLocalTransferThread := nil;
+  Worker.WaitFor;
+  Moved := Worker.MoveMode;
+  Worker.GetProgress(Processed);
+  Errors := Worker.TakeErrors;
+  Worker.Free;
+  EndOperation;
+  try
+    LoadLocal(FLocalPath, False, False, False);
+    if FLocalPane.Visible then
+      FLocalPane.FocusList;
+    if Errors.Count > 0 then
+    begin
+      if Moved then
+        ErrorTitle := 'Some local items could not be moved'
+      else
+        ErrorTitle := 'Some local items could not be copied';
+      if Errors.Count = 1 then
+        ErrorText := Errors[0]
+      else
+        ErrorText := Errors[0] + LineEnding + LineEnding + '... and ' +
+          IntToStr(Errors.Count - 1) + ' more error(s).';
+      ShowErrorDialog(ErrorTitle, ErrorText);
+      if Moved then
+        SetStatus('Some local items could not be moved.', stError)
+      else
+        SetStatus('Some local items could not be copied.', stError);
+    end
+    else if Moved then
+    begin
+      if Processed = 1 then
+        SetStatus('Moved 1 local item.', stSuccess)
+      else
+        SetStatus('Moved ' + IntToStr(Processed) + ' local items.', stSuccess);
+    end
+    else
+    begin
+      if Processed = 1 then
+        SetStatus('Copied 1 local item.', stSuccess)
+      else
+        SetStatus('Copied ' + IntToStr(Processed) + ' local items.', stSuccess);
+    end;
   finally
     Errors.Free;
   end;
@@ -3317,6 +3529,18 @@ begin
     RemoteDuplicate;
 end;
 
+procedure TPowerFTPMainForm.PaneCopyTo(Sender: TObject);
+begin
+  if TFilePane(Sender).LocalMode then
+    LocalCopyTo;
+end;
+
+procedure TPowerFTPMainForm.PaneMoveTo(Sender: TObject);
+begin
+  if TFilePane(Sender).LocalMode then
+    LocalMoveTo;
+end;
+
 procedure TPowerFTPMainForm.PaneDelete(Sender: TObject);
 begin
   if TFilePane(Sender).LocalMode then
@@ -3726,6 +3950,113 @@ begin
     StartDuplicateWorker(Worker, 'Duplicating remote "' + Entry.Name + '"...', True);
   finally
     Names.Free;
+  end;
+end;
+
+procedure TPowerFTPMainForm.LocalCopyTo;
+begin
+  LocalCopyMove(False);
+end;
+
+procedure TPowerFTPMainForm.LocalMoveTo;
+begin
+  LocalCopyMove(True);
+end;
+
+procedure TPowerFTPMainForm.LocalCopyMove(AMove: Boolean);
+var
+  Entries: TList;
+  Sources: TStringList;
+  I, Conflicts: Integer;
+  Entry: TFileEntry;
+  SourcePath, TargetName, TargetPath, Destination: string;
+  ActionVerb, MessageText: string;
+  Worker: TLocalTransferWorker;
+begin
+  if not DirectoryExists(FLocalPath) then
+  begin
+    SetStatus('The local folder is not available.', stError);
+    Exit;
+  end;
+  Entries := TList.Create;
+  Sources := TStringList.Create;
+  try
+    FLocalPane.GetActionEntries(Entries);
+    for I := 0 to Entries.Count - 1 do
+    begin
+      Entry := TFileEntry(Entries[I]);
+      SourcePath := IncludeTrailingPathDelimiter(FLocalPath) + Entry.Name;
+      if FileExists(SourcePath) or DirectoryExists(SourcePath) then
+        Sources.Add(SourcePath);
+    end;
+    if Sources.Count = 0 then
+    begin
+      if AMove then
+        SetStatus('Select or highlight one or more local items to move.', stNormal)
+      else
+        SetStatus('Select or highlight one or more local items to copy.', stNormal);
+      Exit;
+    end;
+    if AMove then
+      ActionVerb := 'move'
+    else
+      ActionVerb := 'copy';
+    if not FolderTreeDialog(Self, True, nil, FLocalPath, Destination,
+      'Select the folder to ' + ActionVerb + ' the selected items into.') then
+      Exit;
+    Destination := ExpandFileName(Destination);
+    if not DirectoryExists(Destination) then
+    begin
+      ShowErrorDialog('Destination folder not available',
+        'The selected destination folder no longer exists:' + LineEnding + Destination);
+      Exit;
+    end;
+    if LocalPathsEqual(Destination, FLocalPath) then
+    begin
+      ShowErrorDialog('Choose another destination folder',
+        'Choose a destination folder other than the current local folder.');
+      Exit;
+    end;
+    for I := 0 to Sources.Count - 1 do
+      if DirectoryExists(Sources[I]) and LocalSameOrInside(Destination, Sources[I]) then
+      begin
+        ShowErrorDialog('Cannot ' + ActionVerb + ' into that folder',
+          'A folder cannot be copied or moved into itself:' + LineEnding +
+          Sources[I]);
+        Exit;
+      end;
+    Conflicts := 0;
+    for I := 0 to Sources.Count - 1 do
+    begin
+      TargetName := ExtractFileName(ExcludeTrailingPathDelimiter(Sources[I]));
+      TargetPath := IncludeTrailingPathDelimiter(Destination) + TargetName;
+      if FileExists(TargetPath) or DirectoryExists(TargetPath) then
+        Inc(Conflicts);
+    end;
+    if Conflicts > 0 then
+    begin
+      if Conflicts = 1 then
+        MessageText := '1 item already exists in ' + Destination
+      else
+        MessageText := IntToStr(Conflicts) + ' items already exist in ' +
+          Destination;
+      if AMove then
+        MessageText := MessageText +
+          '. Moving will overwrite those files and may merge folders. Continue?'
+      else
+        MessageText := MessageText +
+          '. Copying will overwrite those files and may merge folders. Continue?';
+      if not ConfirmDialog('Overwrite local items?', MessageText, 'Overwrite', True) then
+        Exit;
+    end;
+    Worker := TLocalTransferWorker.CreateLocal(Sources, Destination, AMove);
+    if AMove then
+      StartLocalTransferWorker(Worker, 'Moving local items...')
+    else
+      StartLocalTransferWorker(Worker, 'Copying local items...');
+  finally
+    Sources.Free;
+    Entries.Free;
   end;
 end;
 
@@ -4613,6 +4944,8 @@ begin
       CheckPropertiesFinished
     else if FDuplicateThread <> nil then
       CheckDuplicateFinished
+    else if FLocalTransferThread <> nil then
+      CheckLocalTransferFinished
     else
       CheckDeleteFinished;
     Exit;

@@ -360,6 +360,26 @@ begin
     end;
     Check(DeleteLocalPath(WorkDir + '/copied', Errors), 'delete copied tree');
     Check(not DirectoryExists(WorkDir + '/copied'), 'copied tree is gone');
+    ForceDirectories(WorkDir + '/move-src/sub');
+    Stream := TStringList.Create;
+    try
+      Stream.Text := 'move-me';
+      Stream.SaveToFile(WorkDir + '/move-src/sub/move.txt');
+    finally
+      Stream.Free;
+    end;
+    Check(MoveLocalPath(WorkDir + '/move-src', WorkDir + '/move-dst', Errors),
+      'move local tree');
+    Check(not DirectoryExists(WorkDir + '/move-src'), 'moved source tree is gone');
+    Check(FileExists(WorkDir + '/move-dst/sub/move.txt'),
+      'moved tree contains deep file');
+    Stream := TStringList.Create;
+    try
+      Stream.LoadFromFile(WorkDir + '/move-dst/sub/move.txt');
+      CheckEqualText('move-me', Trim(Stream.Text), 'moved file content');
+    finally
+      Stream.Free;
+    end;
   finally
     Errors.Free;
   end;
