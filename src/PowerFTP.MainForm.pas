@@ -810,10 +810,15 @@ begin
 end;
 
 procedure TZipWorker.RequestCancel;
+var
+  Z: TZipper;
 begin
   FLock.Enter;
   try
     FCancelRequested := True;
+    Z := FZipper;
+    if Z <> nil then
+      Z.Terminate;
   finally
     FLock.Leave;
   end;
@@ -985,7 +990,12 @@ var
   I: Integer;
   SourcePath, ArchiveName: string;
 begin
-  FZipper := TZipper.Create;
+  FLock.Enter;
+  try
+    FZipper := TZipper.Create;
+  finally
+    FLock.Leave;
+  end;
   try
     FZipper.UseLanguageEncoding := True;
     FZipper.OnStartFile := @ZipStartFile;
@@ -1042,10 +1052,15 @@ begin
         FErrors.Add(E.Message);
     end;
   finally
-    if FZipper <> nil then
-    begin
-      FZipper.Free;
-      FZipper := nil;
+    FLock.Enter;
+    try
+      if FZipper <> nil then
+      begin
+        FZipper.Free;
+        FZipper := nil;
+      end;
+    finally
+      FLock.Leave;
     end;
     if (FTempPath <> '') and FileExists(FTempPath) then
       DeleteFile(FTempPath);
