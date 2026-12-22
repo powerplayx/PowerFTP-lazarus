@@ -58,6 +58,7 @@ Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
 - **Selection** by checkbox or highlighted row, with Shift+click to check every row in a range
   and Ctrl+click to toggle an item, Select all, Unselect, Reverse selection and a lazy
   local/remote folder Tree in the right-click/long-press menu (Ctrl+A, Ctrl+U, Ctrl+T).
+  Clicking outside a popup menu closes it without activating the control under the pointer.
 - **Properties** — right-click or press Alt+Enter on checked or highlighted items to see location,
   full path, recursive total size, total file/folder counts, modified time, and remote
   permissions/owner. Folder totals are scanned in the background with progress and Cancel.
@@ -125,8 +126,8 @@ override either. To package an existing `dist\PowerFTP.exe` without recompiling:
 build-msi.bat -SkipBuild -WixDir "C:\Program Files (x86)\WiX Toolset v3.14\bin"
 ```
 
-The result is `dist\PowerFTP-1.21-win64.msi`. Installation requires elevation. This build reports
-version 1.21 (0.93 + build 28/100). The upstream feature baseline remains v0.9.3. Neither the
+The result is `dist\PowerFTP-1.22-win64.msi`. Installation requires elevation. This build reports
+version 1.22 (0.93 + build 29/100). The upstream feature baseline remains v0.9.3. Neither the
 executable nor the MSI is code-signed, so sign both with your own certificate before public
 distribution.
 

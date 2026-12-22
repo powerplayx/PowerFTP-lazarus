@@ -27,9 +27,11 @@ type
     FHover: Integer;
     FOnChoose: TMenuChooseEvent;
     FClosingByChoice: Boolean;
+    FHiding: Boolean;
     procedure AddEntry(const ACaption, AShortcut: string; Command: Integer;
       AChecked, AEnabled, ASeparator: Boolean);
     function ChooseIndex(Index: Integer): Boolean;
+    procedure Dismiss;
     procedure LayoutBounds;
   protected
     procedure Paint; override;
@@ -71,6 +73,7 @@ begin
   FItems := TList.Create;
   FHover := -1;
   FClosingByChoice := False;
+  FHiding := False;
 end;
 
 destructor TMenuPopup.Destroy;
@@ -176,9 +179,24 @@ begin
   Left := X;
   Top := Y;
   FHover := -1;
+  FClosingByChoice := False;
   Show;
   BringToFront;
   SetFocus;
+  MouseCapture := True;
+end;
+
+procedure TMenuPopup.Dismiss;
+begin
+  if FHiding then
+    Exit;
+  FHiding := True;
+  try
+    MouseCapture := False;
+    Hide;
+  finally
+    FHiding := False;
+  end;
 end;
 
 procedure TMenuPopup.Paint;
@@ -261,7 +279,7 @@ begin
   if (not E.Enabled) or E.Separator then
     Exit;
   FClosingByChoice := True;
-  Hide;
+  Dismiss;
   if Assigned(FOnChoose) then
     FOnChoose(E.Command);
   Result := True;
@@ -275,7 +293,7 @@ begin
   if Key = VK_ESCAPE then
   begin
     Key := 0;
-    Hide;
+    Dismiss;
     Exit;
   end;
   if Key = VK_RETURN then
@@ -352,6 +370,11 @@ var
   I, CurY, ItemH, SepH: Integer;
   E: TMenuItemEntry;
 begin
+  if (X < 0) or (Y < 0) or (X >= ClientWidth) or (Y >= ClientHeight) then
+  begin
+    Dismiss;
+    Exit;
+  end;
   if Button <> mbLeft then
     Exit;
   CurY := Px(TopPaddingBase);
@@ -378,7 +401,7 @@ procedure TMenuPopup.Deactivate;
 begin
   inherited Deactivate;
   if not FClosingByChoice then
-    Hide;
+    Dismiss;
 end;
 
 end.
