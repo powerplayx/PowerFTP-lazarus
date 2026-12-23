@@ -2,7 +2,7 @@ program test_server_client;
 {$mode objfpc}{$H+}
 
 uses
-  cthreads, Classes, SysUtils,
+  cthreads, Classes, SysUtils, Process,
   PowerFTP.Types, PowerFTP.Server, PowerFTP.FTPClient, PowerFTP.FileOps;
 
 type
@@ -84,7 +84,7 @@ var
   Site: TSiteProfile;
   Err, Step: string;
   Entries: TList;
-  LocalFile, Root, TlsTag: string;
+  LocalFile, Root, TlsTag, CmdOut, JunctionTarget: string;
   Probe: TDeleteCancelProbe;
 begin
   if UseTls then
@@ -183,6 +183,40 @@ begin
           Check(Client.DeleteTree('/tree', Err), TlsTag + ' delete nested tree: ' + Err);
           Check(not DirectoryExists(Root + '/tree'), TlsTag + ' nested tree removed');
           {$IFDEF WINDOWS}
+          Check(Client.MakeDirectory('/hidden-tree', Err),
+            TlsTag + ' make hidden tree: ' + Err);
+          Check(Client.MakeDirectory('/hidden-tree/hidden-child', Err),
+            TlsTag + ' make hidden child: ' + Err);
+          Check(Client.UploadFile(LocalFile, '/hidden-tree/hidden-file.txt', nil, nil, Err),
+            TlsTag + ' upload hidden file: ' + Err);
+          Check(Client.UploadFile(LocalFile, '/hidden-tree/hidden-child/child.txt', nil, nil, Err),
+            TlsTag + ' upload hidden child file: ' + Err);
+          FileSetAttr(Root + '/hidden-tree/hidden-file.txt', faHidden);
+          FileSetAttr(Root + '/hidden-tree/hidden-child/child.txt', faHidden);
+          FileSetAttr(Root + '/hidden-tree/hidden-child', faDirectory or faHidden);
+          FileSetAttr(Root + '/hidden-tree', faDirectory or faHidden);
+          Check(Client.DeleteTree('/hidden-tree', Err),
+            TlsTag + ' delete hidden tree: ' + Err);
+          Check(not DirectoryExists(Root + '/hidden-tree'),
+            TlsTag + ' hidden tree removed');
+
+          Check(Client.MakeDirectory('/junction-tree', Err),
+            TlsTag + ' make junction tree: ' + Err);
+          JunctionTarget := WorkDir + '/junction-target-' + TlsTag;
+          ForceDirectories(JunctionTarget);
+          WriteFile(JunctionTarget + '/keep.txt', 'junction-target');
+          RunCommand('cmd.exe', ['/c', 'mklink', '/J',
+            StringReplace(Root, '/', '\', [rfReplaceAll]) + '\junction-tree\link',
+            StringReplace(JunctionTarget, '/', '\', [rfReplaceAll])], CmdOut);
+          Check(DirectoryExists(Root + '/junction-tree/link'),
+            TlsTag + ' junction created');
+          Check(Client.DeleteTree('/junction-tree', Err),
+            TlsTag + ' delete junction tree: ' + Err);
+          Check(not DirectoryExists(Root + '/junction-tree'),
+            TlsTag + ' junction tree removed');
+          Check(FileExists(JunctionTarget + '/keep.txt'),
+            TlsTag + ' junction target preserved');
+
           Check(Client.MakeDirectory('/readonly-tree', Err),
             TlsTag + ' make read-only tree: ' + Err);
           Check(Client.MakeDirectory('/readonly-tree/child', Err),

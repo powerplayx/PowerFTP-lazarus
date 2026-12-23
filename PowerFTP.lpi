@@ -20,10 +20,10 @@
       <UseVersionInfo Value="True"/>
       <AutoIncrementBuild Value="False"/>
       <MajorVersionNr Value="1"/>
-      <MinorVersionNr Value="24"/>
+      <MinorVersionNr Value="25"/>
       <RevisionNr Value="0"/>
       <BuildNr Value="0"/>
-      <StringTable Comments="" CompanyName="PowerFTP" FileDescription="PowerFTP dual-pane FTP and FTPS client" FileVersion="1.24.0.0" InternalName="PowerFTP" LegalCopyright="" LegalTrademarks="" OriginalFilename="PowerFTP.exe" ProductName="PowerFTP" ProductVersion="1.24"/>
+      <StringTable Comments="" CompanyName="PowerFTP" FileDescription="PowerFTP dual-pane FTP and FTPS client" FileVersion="1.25.0.0" InternalName="PowerFTP" LegalCopyright="" LegalTrademarks="" OriginalFilename="PowerFTP.exe" ProductName="PowerFTP" ProductVersion="1.25"/>
     </VersionInfo>
     <MacroValues Count="1">
       <Macro1 Name="LCLWidgetType" Value="gtk3"/>

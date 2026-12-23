@@ -19,10 +19,12 @@ type
     FLastError: string;
     FMlsdUnsupported: Boolean;
     FListAUnsupported: Boolean;
+    FRmdTreeUnsupported: Boolean;
     FTimeoutMs: Integer;
     FCurrentPath: string;
     function Session: TObject;
     function GetSession: TObject;
+    function RemoveTreeViaSite(const Path: string; out Error: string): Boolean;
   public
     constructor Create(const ASite: TSiteProfile);
     destructor Destroy; override;
@@ -483,6 +485,7 @@ begin
   FLastError := '';
   FMlsdUnsupported := False;
   FListAUnsupported := False;
+  FRmdTreeUnsupported := False;
   FTimeoutMs := 120000;
   FCurrentPath := '/';
 end;
@@ -922,11 +925,47 @@ begin
   end;
 end;
 
+function TFTPClient.RemoveTreeViaSite(const Path: string; out Error: string): Boolean;
+var
+  S: TPowerFTPSend;
+  X: Integer;
+  Reply: string;
+begin
+  Error := '';
+  if not FConnected then
+  begin
+    Error := 'Not connected.';
+    Exit(False);
+  end;
+  if FRmdTreeUnsupported then
+  begin
+    Error := 'The server does not support recursive folder deletion.';
+    Exit(False);
+  end;
+  if not FTPCommandPathSafe(Path) then
+  begin
+    Error := 'The remote path contains an invalid control character.';
+    Exit(False);
+  end;
+  S := TPowerFTPSend(FSession);
+  X := S.FTPCommand('SITE RMDTREE ' + RemoteNormalizeDirectory(Path));
+  Result := (X div 100) = 2;
+  if not Result then
+  begin
+    Reply := Trim(S.ResultString);
+    if (X = 500) or (X = 501) or (X = 502) or (X = 504) or
+      (Pos('NOT SUPPORTED', UpperCase(Reply)) > 0) or
+      (Pos('UNKNOWN', UpperCase(Reply)) > 0) then
+      FRmdTreeUnsupported := True;
+    Error := SafeErrorText(Reply, 'server rejected SITE RMDTREE.');
+  end;
+end;
+
 function TFTPClient.DeleteTree(const Path: string; out Error: string;
   OnDeleted: TPathItemEvent; IsCancelled: TPathCancelEvent): Boolean;
 var
   Errors: TStringList;
-  DirPath: string;
+  DirPath, SiteErr: string;
 begin
   Error := '';
   Errors := TStringList.Create;
@@ -944,6 +983,19 @@ begin
     end
     else if Assigned(OnDeleted) then
       OnDeleted(DirPath);
+    if not Result then
+    begin
+      if DeleteCancelled(IsCancelled) then
+        Exit(False);
+      if RemoveTreeViaSite(DirPath, SiteErr) then
+      begin
+        Result := True;
+        Error := '';
+        if Assigned(OnDeleted) then
+          OnDeleted(DirPath);
+        Exit;
+      end;
+    end;
     if Errors.Count > 0 then
     begin
       Result := False;

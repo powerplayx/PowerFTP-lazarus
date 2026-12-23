@@ -1397,6 +1397,7 @@ var
   Rest, SubCmd, ModeText, PathArg, Virtual, Local: string;
   P: Integer;
   ModeValue: LongInt;
+  ErrList: TStringList;
 begin
   Result := False;
   Rest := TrimLeft(Arg);
@@ -1410,6 +1411,44 @@ begin
   begin
     SubCmd := UpperCase(Rest);
     Rest := '';
+  end;
+
+  if SubCmd = 'RMDTREE' then
+  begin
+    if Trim(Rest) = '' then
+    begin
+      Reply(501, 'A folder name is required.');
+      Exit;
+    end;
+    if not ResolveVirtual(Rest, True, Virtual, Local) then
+    begin
+      Reply(550, 'Folder not found.');
+      Exit;
+    end;
+    if ExcludeTrailingPathDelimiter(Local) =
+      ExcludeTrailingPathDelimiter(FServer.RootPath) then
+    begin
+      Reply(550, 'The receive folder itself cannot be deleted.');
+      Exit;
+    end;
+    if not DirectoryExists(Local) then
+    begin
+      Reply(550, 'Folder not found.');
+      Exit;
+    end;
+    ErrList := TStringList.Create;
+    try
+      if DeleteLocalPath(ExcludeTrailingPathDelimiter(Local), ErrList) then
+      begin
+        Reply(250, 'Folder tree deleted.');
+        Result := True;
+      end
+      else
+        Reply(550, 'Could not delete the folder tree.');
+    finally
+      ErrList.Free;
+    end;
+    Exit;
   end;
 
   if SubCmd <> 'CHMOD' then
@@ -1653,10 +1692,11 @@ begin
     begin
       if FUseTls then
         ReplyLines(211, ['Features:', ' UTF8', ' PASV', ' EPSV', ' MLSD', ' SIZE', ' MDTM',
-          ' AUTH TLS', ' PBSZ', ' PROT' {$IFDEF UNIX}, ' SITE CHMOD'{$ENDIF}])
+          ' AUTH TLS', ' PBSZ', ' PROT', ' SITE RMDTREE'
+          {$IFDEF UNIX}, ' SITE CHMOD'{$ENDIF}])
       else
-        ReplyLines(211, ['Features:', ' UTF8', ' PASV', ' EPSV', ' MLSD', ' SIZE', ' MDTM'
-          {$IFDEF UNIX}, ' SITE CHMOD'{$ENDIF}]);
+        ReplyLines(211, ['Features:', ' UTF8', ' PASV', ' EPSV', ' MLSD', ' SIZE', ' MDTM',
+          ' SITE RMDTREE' {$IFDEF UNIX}, ' SITE CHMOD'{$ENDIF}]);
       Continue;
     end;
     if Cmd = 'SYST' then
@@ -1890,7 +1930,7 @@ begin
     end;
     if Cmd = 'HELP' then
     begin
-      Reply(214, 'Commands: AUTH USER PASS PBSZ PROT SYST FEAT OPTS PWD CWD CDUP TYPE PASV EPSV LIST MLSD RETR STOR SIZE MDTM DELE MKD RMD RNFR RNTO ABOR NOOP QUIT');
+      Reply(214, 'Commands: AUTH USER PASS PBSZ PROT SYST FEAT OPTS PWD CWD CDUP TYPE PASV EPSV LIST MLSD RETR STOR SIZE MDTM DELE MKD RMD RNFR RNTO ABOR NOOP SITE RMDTREE QUIT');
       Continue;
     end;
     Reply(502, 'Command not implemented.');

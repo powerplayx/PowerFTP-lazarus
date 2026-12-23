@@ -46,6 +46,8 @@ Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
   cancelled promptly.
   Server-side deletion clears read-only/hidden/system attributes on Windows files and folders,
   so recursive deletes also work on received or copied nested folders.
+  The built-in server also supports a server-side recursive-delete fallback for folders that
+  contain hidden junctions or other entries skipped by directory listings.
   Background deletions show live progress and can be cancelled; local read-only failures are
   reported without stopping the rest.
 - **Remote permissions** — set an octal permission mode on checked or highlighted remote files
@@ -128,8 +130,8 @@ override either. To package an existing `dist\PowerFTP.exe` without recompiling:
 build-msi.bat -SkipBuild -WixDir "C:\Program Files (x86)\WiX Toolset v3.14\bin"
 ```
 
-The result is `dist\PowerFTP-1.24-win64.msi`. Installation requires elevation. This build reports
-version 1.24 (0.93 + build 31/100). The upstream feature baseline remains v0.9.3. Neither the
+The result is `dist\PowerFTP-1.25-win64.msi`. Installation requires elevation. This build reports
+version 1.25 (0.93 + build 32/100). The upstream feature baseline remains v0.9.3. Neither the
 executable nor the MSI is code-signed, so sign both with your own certificate before public
 distribution.
 
