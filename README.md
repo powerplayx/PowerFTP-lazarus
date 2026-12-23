@@ -44,6 +44,8 @@ Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
   one or more selected files or folders. Copy/Move use a folder picker and overwrite confirmation;
   Zip asks for a ZIP name, includes nested and empty folders, confirms overwrites, and can be
   cancelled promptly.
+  Server-side deletion clears read-only/hidden/system attributes on Windows files and folders,
+  so recursive deletes also work on received or copied nested folders.
   Background deletions show live progress and can be cancelled; local read-only failures are
   reported without stopping the rest.
 - **Remote permissions** — set an octal permission mode on checked or highlighted remote files
@@ -126,8 +128,8 @@ override either. To package an existing `dist\PowerFTP.exe` without recompiling:
 build-msi.bat -SkipBuild -WixDir "C:\Program Files (x86)\WiX Toolset v3.14\bin"
 ```
 
-The result is `dist\PowerFTP-1.23-win64.msi`. Installation requires elevation. This build reports
-version 1.23 (0.93 + build 30/100). The upstream feature baseline remains v0.9.3. Neither the
+The result is `dist\PowerFTP-1.24-win64.msi`. Installation requires elevation. This build reports
+version 1.24 (0.93 + build 31/100). The upstream feature baseline remains v0.9.3. Neither the
 executable nor the MSI is code-signed, so sign both with your own certificate before public
 distribution.
 

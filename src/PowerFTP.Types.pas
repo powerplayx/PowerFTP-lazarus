@@ -8,7 +8,7 @@ uses
   SysUtils, Classes, DateUtils;
 
 const
-  PowerFTPVersion = '1.23';
+  PowerFTPVersion = '1.24';
   PowerFTPAppName = 'PowerFTP';
 
   PaneLocal = 'local';

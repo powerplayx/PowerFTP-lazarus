@@ -182,6 +182,21 @@ begin
           end;
           Check(Client.DeleteTree('/tree', Err), TlsTag + ' delete nested tree: ' + Err);
           Check(not DirectoryExists(Root + '/tree'), TlsTag + ' nested tree removed');
+          {$IFDEF WINDOWS}
+          Check(Client.MakeDirectory('/readonly-tree', Err),
+            TlsTag + ' make read-only tree: ' + Err);
+          Check(Client.MakeDirectory('/readonly-tree/child', Err),
+            TlsTag + ' make read-only child: ' + Err);
+          Check(Client.UploadFile(LocalFile, '/readonly-tree/child/file.txt', nil, nil, Err),
+            TlsTag + ' upload read-only file: ' + Err);
+          FileSetAttr(Root + '/readonly-tree/child/file.txt', faReadOnly);
+          FileSetAttr(Root + '/readonly-tree/child', faDirectory or faReadOnly);
+          FileSetAttr(Root + '/readonly-tree', faDirectory or faReadOnly);
+          Check(Client.DeleteTree('/readonly-tree', Err),
+            TlsTag + ' delete read-only tree: ' + Err);
+          Check(not DirectoryExists(Root + '/readonly-tree'),
+            TlsTag + ' read-only tree removed');
+          {$ENDIF}
           ClearEntries(Entries);
           Check(Client.ListDirectory('/', Entries, Err), TlsTag + ' final list: ' + Err);
           Check(Entries.Count = 0, TlsTag + ' directory is empty after cleanup');

@@ -1250,6 +1250,7 @@ end;
 function TFTPServeClient.HandleDele(const Arg: string): Boolean;
 var
   Virtual, Local: string;
+  Attr: LongInt;
 begin
   Result := False;
   if not ResolveVirtual(Arg, False, Virtual, Local) then
@@ -1265,10 +1266,12 @@ begin
   try
     if FileExists(Local) then
     begin
-      try
-        FileSetAttr(Local, FileGetAttr(Local) and not faReadOnly);
-      except
-      end;
+      Attr := FileGetAttr(Local);
+      if Attr <> -1 then
+        try
+          FileSetAttr(Local, Attr and not (faReadOnly or faHidden or faSysFile));
+        except
+        end;
       if SysUtils.DeleteFile(Local) then
       begin
         Reply(250, 'File deleted.');
@@ -1326,6 +1329,7 @@ end;
 function TFTPServeClient.HandleRmd(const Arg: string): Boolean;
 var
   Virtual, Local: string;
+  Attr: LongInt;
 begin
   Result := False;
   if not ResolveVirtual(Arg, True, Virtual, Local) then
@@ -1344,13 +1348,20 @@ begin
     Exit;
   end;
   try
+    Attr := FileGetAttr(ExcludeTrailingPathDelimiter(Local));
+    if Attr <> -1 then
+      try
+        FileSetAttr(ExcludeTrailingPathDelimiter(Local),
+          Attr and not (faReadOnly or faHidden or faSysFile));
+      except
+      end;
     if RemoveDir(ExcludeTrailingPathDelimiter(Local)) then
     begin
       Reply(250, 'Folder deleted.');
       Result := True;
     end
     else
-      Reply(550, 'The folder is not empty.');
+      Reply(550, 'The folder is not empty or could not be removed.');
   except
     Reply(550, 'Could not delete the folder.');
   end;
