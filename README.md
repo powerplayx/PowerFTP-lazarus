@@ -174,6 +174,10 @@ certificate (the QR link does this). The server is intended for a trusted LAN, u
 only, and has no chroot sandbox beyond its path checks. The QR code and receiver link contain the
 receiver password; treat them as secrets.
 
+## Benchmarks
+
+- [CatchyOS FTP throughput comparison (2026-12-23)](docs/benchmarks/catchyos-ftp-2026-12-23/README.md)
+
 ## Tests
 
 The repository includes headless tests that do not require a GUI:
@@ -199,6 +203,7 @@ directory and uses the local FPC installation.
 | `installer/` | WiX v3 MSI project and installer license text |
 | `assets/` | Application icons (ICO and PNG sizes) |
 | `docs/screenshots/` | Screenshots used in this README |
+| `docs/benchmarks/` | Benchmark reports, charts and measurements |
 | `tests/` | Headless core, server/client and queue tests |
 | `dist/` | Built executables, icons, bundled license notices, and the Windows MSI |
 
