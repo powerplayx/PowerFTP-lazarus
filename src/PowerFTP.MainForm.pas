@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Types, Graphics, Controls, Forms, StdCtrls, ExtCtrls,
-  PowerFTP.Types, PowerFTP.Storage, PowerFTP.TransferQueue, PowerFTP.FTPClient,
+  PowerFTP.Types, PowerFTP.Compare, PowerFTP.Storage, PowerFTP.TransferQueue, PowerFTP.FTPClient,
   PowerFTP.FilePane, PowerFTP.Theme, PowerFTP.Controls, PowerFTP.MenuPopup,
   PowerFTP.ServeForm;
 
@@ -51,7 +51,7 @@ type
     FHiddenToggle: TToggleSwitch;
     FThemeSeg: TSegmentBar;
     FLocalPane, FRemotePane: TFilePane;
-    FUploadBtn, FServeBtn, FDownloadBtn: TFlatButton;
+    FUploadBtn, FServeBtn, FDownloadBtn, FCompareBtn: TFlatButton;
     FRailHint: TLabel;
     FStatusLabel: TLabel;
     FProgress: TMiniProgress;
@@ -177,6 +177,8 @@ type
     procedure StartDownload;
     procedure UploadClicked(Sender: TObject);
     procedure DownloadClicked(Sender: TObject);
+    procedure CompareClicked(Sender: TObject);
+    procedure ExecuteComparePlan(APlan: TComparePlan);
     procedure QueueClicked(Sender: TObject);
     procedure CancelClicked(Sender: TObject);
     procedure UploadPaths(const Paths: array of string);
@@ -202,7 +204,7 @@ uses
   LCLType, LCLIntf, Dialogs, Math, StrUtils, LazFileUtils,
   PowerFTP.FileListView, PowerFTP.FileOps, PowerFTP.RowList,
   PowerFTP.Dialogs, PowerFTP.SiteEditorForm, PowerFTP.SitesForm,
-  PowerFTP.SettingsForm, PowerFTP.QueueForm, PowerFTP.TreeForm,
+  PowerFTP.SettingsForm, PowerFTP.QueueForm, PowerFTP.TreeForm, PowerFTP.CompareForm,
   PowerFTP.Server, SyncObjs, Zipper;
 
 const
@@ -2033,6 +2035,14 @@ begin
   FDownloadBtn.IconPosition := fipLeft;
   FDownloadBtn.OnClick := @DownloadClicked;
 
+  FCompareBtn := TFlatButton.Create(Self);
+  FCompareBtn.Parent := Self;
+  FCompareBtn.Caption := 'Compare';
+  FCompareBtn.ButtonStyle := fbsSecondary;
+  FCompareBtn.OnClick := @CompareClicked;
+  FCompareBtn.ShowHint := True;
+  FCompareBtn.Hint := 'Compare the current local and remote folders';
+
   FRailHint := TLabel.Create(Self);
   FRailHint.Parent := Self;
   FRailHint.AutoSize := False;
@@ -2213,6 +2223,7 @@ begin
   if FUploadBtn <> nil then FUploadBtn.ApplyTheme;
   if FServeBtn <> nil then FServeBtn.ApplyTheme;
   if FDownloadBtn <> nil then FDownloadBtn.ApplyTheme;
+  if FCompareBtn <> nil then FCompareBtn.ApplyTheme;
   if FQueueBtn <> nil then FQueueBtn.ApplyTheme;
   if FCancelBtn <> nil then FCancelBtn.ApplyTheme;
   if FLocalPane <> nil then FLocalPane.ApplyTheme;
@@ -2336,12 +2347,14 @@ begin
       FUploadBtn.Visible := True;
       FServeBtn.Visible := True;
       FDownloadBtn.Visible := True;
+      FCompareBtn.Visible := True;
       FUploadBtn.SetBounds(RailX, RailY, RailW, Px(56));
       FServeBtn.SetBounds(RailX, RailY + Px(66), RailW, Px(56));
       FDownloadBtn.SetBounds(RailX, RailY + Px(132), RailW, Px(56));
-      FRailHint.Visible := BodyH >= Px(290);
+      FCompareBtn.SetBounds(RailX, RailY + Px(198), RailW, Px(56));
+      FRailHint.Visible := BodyH >= Px(360);
       if FRailHint.Visible then
-        FRailHint.SetBounds(RailX - Px(2), RailY + Px(194), RailW + Px(4), Px(60));
+        FRailHint.SetBounds(RailX - Px(2), RailY + Px(260), RailW + Px(4), Px(60));
       FUploadBtn.Icon := fiArrowRight;
       FUploadBtn.IconPosition := fipRight;
       FDownloadBtn.Icon := fiArrowLeft;
@@ -2361,10 +2374,13 @@ begin
       FUploadBtn.Visible := True;
       FServeBtn.Visible := True;
       FDownloadBtn.Visible := True;
-      BtnW := (BodyW - Gap * 2) div 3;
+      FCompareBtn.Visible := True;
+      BtnW := (BodyW - Gap * 3) div 4;
       FUploadBtn.SetBounds(BodyLeft, RailY, BtnW, RailH);
-      FServeBtn.SetBounds(BodyLeft + BtnW + Gap, RailY, BtnW, RailH);
-      FDownloadBtn.SetBounds(BodyLeft + (BtnW + Gap) * 2, RailY, BodyW - (BtnW + Gap) * 2, RailH);
+      FServeBtn.SetBounds(BodyLeft + (BtnW + Gap), RailY, BtnW, RailH);
+      FDownloadBtn.SetBounds(BodyLeft + (BtnW + Gap) * 2, RailY, BtnW, RailH);
+      FCompareBtn.SetBounds(BodyLeft + (BtnW + Gap) * 3, RailY,
+        BodyW - (BtnW + Gap) * 3, RailH);
       FUploadBtn.Icon := fiArrowUp;
       FUploadBtn.IconPosition := fipRight;
       FDownloadBtn.Icon := fiArrowDown;
@@ -2377,6 +2393,7 @@ begin
     FUploadBtn.Visible := False;
     FServeBtn.Visible := False;
     FDownloadBtn.Visible := False;
+    FCompareBtn.Visible := False;
     FRailHint.Visible := False;
     if Mode = PaneLocal then
     begin
@@ -2886,6 +2903,7 @@ begin
   if FUploadBtn <> nil then FUploadBtn.Enabled := False;
   if FServeBtn <> nil then FServeBtn.Enabled := False;
   if FDownloadBtn <> nil then FDownloadBtn.Enabled := False;
+  if FCompareBtn <> nil then FCompareBtn.Enabled := False;
   if FQueueBtn <> nil then FQueueBtn.Enabled := False;
   if FCancelBtn <> nil then FCancelBtn.Enabled := False;
   if FLocalPane <> nil then FLocalPane.Enabled := False;
@@ -3399,6 +3417,7 @@ begin
   BothMode := PaneModeNormalize(FSettings.PaneMode) = PaneBoth;
   FUploadBtn.Enabled := FConnected and BothMode;
   FDownloadBtn.Enabled := FConnected and BothMode;
+  FCompareBtn.Enabled := FConnected and BothMode;
   FServeBtn.Enabled := BothMode;
   FSiteBtn.Enabled := not FConnected;
   FQueueBtn.Enabled := FQueue <> nil;
@@ -5107,6 +5126,173 @@ end;
 procedure TPowerFTPMainForm.DownloadClicked(Sender: TObject);
 begin
   StartDownload;
+end;
+
+procedure TPowerFTPMainForm.CompareClicked(Sender: TObject);
+var
+  Plan: TComparePlan;
+begin
+  if (not FConnected) or (FConnectedSite = nil) then
+  begin
+    ShowInfoDialog('Not connected', 'Connect to a site before comparing folders.');
+    Exit;
+  end;
+  if PaneModeNormalize(FSettings.PaneMode) <> PaneBoth then
+  begin
+    ShowInfoDialog('Compare folders', 'Choose the Both pane layout to compare the local and remote folders.');
+    Exit;
+  end;
+  if not RunFolderCompareDialog(Self, FLocalPath, FRemotePath, FConnectedSite, Plan) then
+    Exit;
+  try
+    ExecuteComparePlan(Plan);
+  finally
+    Plan.Free;
+  end;
+end;
+
+procedure TPowerFTPMainForm.ExecuteComparePlan(APlan: TComparePlan);
+var
+  I, TransferCount, DeleteCount: Integer;
+  Item: TComparePlanItem;
+  DeleteTargets: TList;
+  Target: TRemoteTarget;
+  LocalPaths: TStringList;
+  Worker: TDeleteWorker;
+  RemoteClient: TFTPClient;
+  Err, PluralText: string;
+  IsUpload: Boolean;
+begin
+  if (APlan = nil) or (APlan.Items.Count = 0) then
+    Exit;
+  IsUpload := APlan.Direction = csdUpload;
+  if IsUpload then
+  begin
+    if APlan.CountKind(cplCreateRemoteDir) > 0 then
+    begin
+      RemoteClient := TFTPClient.Create(FConnectedSite);
+      try
+        RemoteClient.TimeoutMs := 30000;
+        if not RemoteClient.Connect then
+        begin
+          ShowErrorDialog('Could not create remote folders', RemoteClient.LastError);
+          Exit;
+        end;
+        try
+          for I := 0 to APlan.Items.Count - 1 do
+          begin
+            Item := TComparePlanItem(APlan.Items[I]);
+            if Item.Kind = cplCreateRemoteDir then
+              RemoteClient.MakeDirectory(Item.RemotePath, Err);
+          end;
+        finally
+          RemoteClient.Disconnect;
+        end;
+      finally
+        RemoteClient.Free;
+      end;
+    end;
+  end
+  else
+  begin
+    for I := 0 to APlan.Items.Count - 1 do
+    begin
+      Item := TComparePlanItem(APlan.Items[I]);
+      if Item.Kind = cplCreateLocalDir then
+        ForceDirectories(Item.LocalPath);
+    end;
+  end;
+
+  TransferCount := 0;
+  for I := 0 to APlan.Items.Count - 1 do
+  begin
+    Item := TComparePlanItem(APlan.Items[I]);
+    if IsUpload and (Item.Kind = cplUploadFile) then
+    begin
+      FQueue.EnqueueFile(True, FConnectedSite, Item.LocalPath, Item.RemotePath,
+        Item.RelativePath, Item.Size);
+      Inc(TransferCount);
+    end
+    else if (not IsUpload) and (Item.Kind = cplDownloadFile) then
+    begin
+      FQueue.EnqueueFile(False, FConnectedSite, Item.LocalPath, Item.RemotePath,
+        Item.RelativePath, Item.Size);
+      Inc(TransferCount);
+    end;
+  end;
+  if TransferCount > 0 then
+  begin
+    if IsUpload then
+      FNeedRemoteRefresh := True
+    else
+      FNeedLocalRefresh := True;
+    FLastQueueRefreshTick := 0;
+  end;
+
+  DeleteCount := 0;
+  if IsUpload and (APlan.CountKind(cplDeleteRemote) > 0) then
+  begin
+    DeleteTargets := TList.Create;
+    try
+      for I := 0 to APlan.Items.Count - 1 do
+      begin
+        Item := TComparePlanItem(APlan.Items[I]);
+        if Item.Kind = cplDeleteRemote then
+        begin
+          Target := TRemoteTarget.Create;
+          Target.Path := Item.RemotePath;
+          Target.IsDirectory := Item.IsDirectory;
+          DeleteTargets.Add(Target);
+          Inc(DeleteCount);
+        end;
+      end;
+      Worker := TDeleteWorker.CreateRemote(FConnectedSite, DeleteTargets);
+      DeleteTargets := nil;
+      StartDeleteWorker(Worker, 'Deleting extra remote items... Please wait.');
+    finally
+      if DeleteTargets <> nil then
+      begin
+        for I := 0 to DeleteTargets.Count - 1 do
+          TObject(DeleteTargets[I]).Free;
+        DeleteTargets.Free;
+      end;
+    end;
+  end
+  else if (not IsUpload) and (APlan.CountKind(cplDeleteLocal) > 0) then
+  begin
+    LocalPaths := TStringList.Create;
+    try
+      for I := 0 to APlan.Items.Count - 1 do
+      begin
+        Item := TComparePlanItem(APlan.Items[I]);
+        if Item.Kind = cplDeleteLocal then
+        begin
+          LocalPaths.Add(Item.LocalPath);
+          Inc(DeleteCount);
+        end;
+      end;
+      Worker := TDeleteWorker.CreateLocal(LocalPaths);
+      StartDeleteWorker(Worker, 'Deleting extra local items... Please wait.');
+    finally
+      LocalPaths.Free;
+    end;
+  end;
+
+  if TransferCount > 0 then
+  begin
+    if TransferCount = 1 then
+      PluralText := ''
+    else
+      PluralText := 's';
+    if IsUpload then
+      SetStatus('Queued ' + IntToStr(TransferCount) + ' folder-sync upload' +
+        PluralText + '.', stBusy)
+    else
+      SetStatus('Queued ' + IntToStr(TransferCount) + ' folder-sync download' +
+        PluralText + '.', stBusy);
+  end
+  else if DeleteCount > 0 then
+    SetStatus('Syncing folder deletion...', stBusy);
 end;
 
 procedure TPowerFTPMainForm.QueueClicked(Sender: TObject);

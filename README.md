@@ -35,6 +35,11 @@ Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
   being transferred, including items inside an active folder transfer. Interrupted uploads and
   downloads keep their partial data and resume from that byte offset when retried on servers
   that support `REST`; otherwise the transfer restarts.
+- **Folder compare and sync** — the **Compare** button in the dual-pane view scans both folders
+  recursively and lists local-only, remote-only, newer and type-conflict entries. One click can
+  make the remote folder match the local folder (or the reverse), optionally deleting extra items
+  at the destination. Type conflicts are skipped for manual resolution, and sync actions use the
+  normal transfer queue.
 - **Built-in FTP/FTPS server** for receiving files. It uses passive mode, explicit TLS by default,
   a per-start self-signed certificate, and opens a receiver QR dialog automatically. The QR payload
   is a `powerftp://receiver?...` link with the current LAN address, port, protocol, username and
@@ -135,8 +140,8 @@ override either. To package an existing `dist\PowerFTP.exe` without recompiling:
 build-msi.bat -SkipBuild -WixDir "C:\Program Files (x86)\WiX Toolset v3.14\bin"
 ```
 
-The result is `dist\PowerFTP-1.30-win64.msi`. Installation requires elevation. This build reports
-version 1.30 (0.93 + build 37/100). The upstream feature baseline remains v0.9.3. Neither the
+The result is `dist\PowerFTP-1.31-win64.msi`. Installation requires elevation. This build reports
+version 1.31 (0.93 + build 38/100). The upstream feature baseline remains v0.9.3. Neither the
 executable nor the MSI is code-signed, so sign both with your own certificate before public
 distribution.
 
@@ -195,8 +200,9 @@ The repository includes headless tests that do not require a GUI:
 They cover listing parsing (Unix, DOS, MLSD), permission parsing, receiver-link encoding, local
 credential encryption, site/settings storage with export/import, local file operations, an
 in-process FTP and FTPS server/client round trip including upload/download resume, and
-transfer-queue upload/download trees. They need a working OpenSSL 3 runtime for the FTPS test.
-The test runner builds into a temporary directory and uses the local FPC installation.
+transfer-queue upload/download trees, plus folder compare statuses and sync plans. They need a
+working OpenSSL 3 runtime for the FTPS test. The test runner builds into a temporary directory
+and uses the local FPC installation.
 
 ## Repository layout
 

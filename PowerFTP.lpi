@@ -20,10 +20,10 @@
       <UseVersionInfo Value="True"/>
       <AutoIncrementBuild Value="False"/>
       <MajorVersionNr Value="1"/>
-      <MinorVersionNr Value="30"/>
+      <MinorVersionNr Value="31"/>
       <RevisionNr Value="0"/>
       <BuildNr Value="0"/>
-      <StringTable Comments="" CompanyName="PowerFTP" FileDescription="PowerFTP dual-pane FTP and FTPS client" FileVersion="1.30.0.0" InternalName="PowerFTP" LegalCopyright="" LegalTrademarks="" OriginalFilename="PowerFTP.exe" ProductName="PowerFTP" ProductVersion="1.30"/>
+      <StringTable Comments="" CompanyName="PowerFTP" FileDescription="PowerFTP dual-pane FTP and FTPS client" FileVersion="1.31.0.0" InternalName="PowerFTP" LegalCopyright="" LegalTrademarks="" OriginalFilename="PowerFTP.exe" ProductName="PowerFTP" ProductVersion="1.31"/>
     </VersionInfo>
     <MacroValues Count="1">
       <Macro1 Name="LCLWidgetType" Value="gtk3"/>
@@ -45,7 +45,7 @@
         <PackageName Value="FCL"/>
       </Item2>
     </RequiredPackages>
-    <Units Count="24">
+    <Units Count="26">
       <Unit0>
         <Filename Value="PowerFTP.lpr"/>
         <IsPartOfProject Value="True"/>
@@ -166,6 +166,16 @@
         <ComponentName Value="PowerFTPMainForm"/>
         <UnitName Value="PowerFTP.MainForm"/>
       </Unit23>
+      <Unit24>
+        <Filename Value="src/PowerFTP.Compare.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.Compare"/>
+      </Unit24>
+      <Unit25>
+        <Filename Value="src/PowerFTP.CompareForm.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="PowerFTP.CompareForm"/>
+      </Unit25>
     </Units>
   </ProjectOptions>
   <CompilerOptions>
