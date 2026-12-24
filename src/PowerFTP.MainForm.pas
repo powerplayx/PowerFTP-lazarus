@@ -4919,10 +4919,7 @@ begin
     LoadLocal(IncludeTrailingPathDelimiter(FLocalPath) + Entry.Name, True, True, True);
     Exit;
   end;
-  if PaneModeNormalize(FSettings.PaneMode) = PaneLocal then
-    OpenLocalFile(IncludeTrailingPathDelimiter(FLocalPath) + Entry.Name)
-  else
-    StartUpload;
+  OpenLocalFile(IncludeTrailingPathDelimiter(FLocalPath) + Entry.Name);
 end;
 
 procedure TPowerFTPMainForm.RemoteActivate(Entry: TFileEntry);

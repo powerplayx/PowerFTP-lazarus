@@ -18,7 +18,7 @@ Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
   narrow or portrait windows stack the remote pane above the local pane and turn the transfer
   rail into a horizontal bar.
 - **Pane layouts** — Both, Local (local-only Explorer mode) and Remote, remembered between runs.
-  Double-clicking a local file in Local mode opens it with the system default application.
+  Double-clicking a local-pane file opens it with its associated application in every layout.
 - **FTP and explicit FTPS** through Synapse, with passive/active mode per site and optional
   certificate verification bypass. MLSD is preferred; LIST -a/LIST fall back automatically.
   Refresh reconnects automatically if the server has dropped the idle browsing connection.
@@ -130,8 +130,8 @@ override either. To package an existing `dist\PowerFTP.exe` without recompiling:
 build-msi.bat -SkipBuild -WixDir "C:\Program Files (x86)\WiX Toolset v3.14\bin"
 ```
 
-The result is `dist\PowerFTP-1.25-win64.msi`. Installation requires elevation. This build reports
-version 1.25 (0.93 + build 32/100). The upstream feature baseline remains v0.9.3. Neither the
+The result is `dist\PowerFTP-1.26-win64.msi`. Installation requires elevation. This build reports
+version 1.26 (0.93 + build 33/100). The upstream feature baseline remains v0.9.3. Neither the
 executable nor the MSI is code-signed, so sign both with your own certificate before public
 distribution.
 
@@ -146,7 +146,8 @@ project search path. No extra Lazarus packages are required.
 1. Start the app and choose **Sites → New site…** (or the **Sites** button) to create a profile.
 2. Use the site selector in the header, or the Sites manager's **Use site**, then press **Connect**.
 3. Check rows or highlight one, then use **Upload** / **Download** in the center rail. Double-click
-   a folder to open it; double-click a file to start its transfer.
+   a folder to open it; double-click a remote file to download it and a local file to open it
+   with its associated application.
 4. Use **Both**, **Local** or **Remote** in the header to change the pane layout.
 5. Right-click or long-press a file row for selection commands and the Tree.
 6. Press **Serve** in the transfer rail to run the receiver, then scan the shown QR code.
