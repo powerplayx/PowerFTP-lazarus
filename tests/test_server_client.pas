@@ -14,6 +14,12 @@ type
     function ShouldCancel: Boolean;
   end;
 
+  TBytesProbe = class
+  public
+    Bytes: Int64;
+    procedure OnBytes(Delta: Int64);
+  end;
+
 var
   Failures: Integer = 0;
   WorkDir: string;
@@ -26,6 +32,11 @@ end;
 function TDeleteCancelProbe.ShouldCancel: Boolean;
 begin
   Result := Count >= CancelAt;
+end;
+
+procedure TBytesProbe.OnBytes(Delta: Int64);
+begin
+  Inc(Bytes, Delta);
 end;
 
 procedure Check(ACondition: Boolean; const ALabel: string);
@@ -251,6 +262,90 @@ begin
   end;
 end;
 
+procedure TestResume(UseTls: Boolean);
+const
+  Port = 22099;
+var
+  Server: TFTPServer;
+  Client: TFTPClient;
+  Site: TSiteProfile;
+  Err, TlsTag, Root, LocalFile, DownloadFile, Data, PartPath: string;
+  Probe: TBytesProbe;
+begin
+  if UseTls then
+    TlsTag := 'FTPS'
+  else
+    TlsTag := 'FTP';
+  Root := WorkDir + '/resume-' + TlsTag;
+  ForceDirectories(Root);
+  TlsTag := TlsTag + ' resume';
+  Data := StringOfChar('R', 50000) + StringOfChar('S', 50000);
+  LocalFile := WorkDir + '/resume-local-' + TlsTag + '.bin';
+  DownloadFile := WorkDir + '/resume-download-' + TlsTag + '.bin';
+  WriteFile(LocalFile, Data);
+  Server := TFTPServer.Create;
+  try
+    Check(Server.Start(Root, 'receiver', 'secret', Port, UseTls, Err),
+      TlsTag + ': start server: ' + Err);
+    if not Server.Running then
+      Exit;
+    Site := TSiteProfile.Create;
+    Site.Name := 'Resume ' + TlsTag;
+    Site.Host := '127.0.0.1';
+    Site.Port := Port;
+    Site.Username := 'receiver';
+    Site.Password := 'secret';
+    if UseTls then
+      Site.Protocol := ProtocolFTPS
+    else
+      Site.Protocol := ProtocolFTP;
+    Site.TrustInvalidCertificate := True;
+    Client := TFTPClient.Create(Site);
+    try
+      Check(Client.Connect, TlsTag + ': connect: ' + Client.LastError);
+      if Client.Connected then
+      begin
+        // Upload resume: an interrupted part from the same local file is resumed.
+        PartPath := FTPUploadPartPath(LocalFile, '/resume-upload.bin');
+        WriteFile(Root + PartPath, Copy(Data, 1, 40000));
+        Probe := TBytesProbe.Create;
+        try
+          Probe.Bytes := 0;
+          Check(Client.UploadFile(LocalFile, '/resume-upload.bin',
+            @Probe.OnBytes, nil, Err), TlsTag + ': resumed upload: ' + Err);
+          Check(Probe.Bytes = Length(Data), TlsTag + ': resumed upload progress includes existing bytes');
+          Check(ReadFile(Root + '/resume-upload.bin') = Data,
+            TlsTag + ': resumed upload content');
+          Check(not FileExists(Root + PartPath), TlsTag + ': resumed upload removes the part file');
+        finally
+          Probe.Free;
+        end;
+
+        // Download resume: an existing local .pftmp is continued with REST.
+        WriteFile(DownloadFile + '.pftmp', Copy(Data, 1, 60000));
+        Probe := TBytesProbe.Create;
+        try
+          Probe.Bytes := 0;
+          Check(Client.DownloadFile('/resume-upload.bin', DownloadFile,
+            @Probe.OnBytes, nil, Err), TlsTag + ': resumed download: ' + Err);
+          Check(Probe.Bytes = Length(Data), TlsTag + ': resumed download progress includes existing bytes');
+          Check(ReadFile(DownloadFile) = Data, TlsTag + ': resumed download content');
+          Check(not FileExists(DownloadFile + '.pftmp'), TlsTag + ': resumed download removes the temp file');
+        finally
+          Probe.Free;
+        end;
+        Client.Disconnect;
+      end;
+    finally
+      Client.Free;
+      Site.Free;
+    end;
+    Server.Stop;
+  finally
+    Server.Free;
+  end;
+end;
+
 begin
   WorkDir := '/tmp/powerftp-server-tests-' + IntToStr(GetProcessID);
   if DirectoryExists(WorkDir) then
@@ -259,6 +354,8 @@ begin
   try
     TestOne(False);
     TestOne(True);
+    TestResume(False);
+    TestResume(True);
     if Failures = 0 then
       Writeln('server/client tests passed')
     else

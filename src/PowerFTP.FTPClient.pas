@@ -57,6 +57,7 @@ type
 
 function FTPPathsEqual(const A, B: string): Boolean;
 function FTPCommandPathSafe(const Path: string): Boolean;
+function FTPUploadPartPath(const LocalFile, RemoteFile: string): string;
 
 implementation
 
@@ -76,7 +77,7 @@ type
       out Error: string): Boolean;
     function UploadDirect(const LocalFile, RemoteFile: string;
       OnBytes: TClientTransferBytesEvent; IsCancelled: TClientCancelEvent;
-      out Error: string): Boolean;
+      out Error: string; AStartOffset: Int64 = 0): Boolean;
     property WantTLS: Boolean read FWantTLS write FWantTLS;
   end;
 
@@ -101,6 +102,55 @@ begin
   Result := Trim(ServerReply);
   if Result = '' then
     Result := Fallback;
+end;
+
+function LocalPathSize(const APath: string): Int64;
+var
+  F: TFileStream;
+begin
+  Result := -1;
+  if not FileExists(APath) then
+    Exit;
+  try
+    F := TFileStream.Create(APath, fmOpenRead or fmShareDenyWrite);
+    try
+      Result := F.Size;
+    finally
+      F.Free;
+    end;
+  except
+    Result := -1;
+  end;
+end;
+
+function FTPUploadPartPath(const LocalFile, RemoteFile: string): string;
+var
+  S, Dir, Base, PartName: string;
+  P: Integer;
+  Size: Int64;
+  Age: LongInt;
+begin
+  S := RemoteNormalizeFile(RemoteFile);
+  P := LastDelimiter('/', S);
+  if P > 0 then
+  begin
+    Dir := Copy(S, 1, P);
+    Base := Copy(S, P + 1, MaxInt);
+  end
+  else
+  begin
+    Dir := '/';
+    Base := S;
+  end;
+  if Base = '' then
+    Base := 'upload';
+  Size := LocalPathSize(LocalFile);
+  if Size < 0 then
+    Size := 0;
+  Age := FileAge(LocalFile);
+  PartName := '.' + Base + '.powerftp-' + IntToHex(QWord(Size), 16) + '-' +
+    IntToHex(QWord(Cardinal(Age)), 8) + '.part';
+  Result := CombineRemotePath(Dir, PartName);
 end;
 
 function TPowerFTPSend.LoginSecure(out Error: string): Boolean;
@@ -179,6 +229,8 @@ begin
       Exit;
     end;
     FBinaryMode := True;
+    if FTPCommand('REST 0') = 350 then
+      FCanResume := True;
     Result := True;
   except
     on E: Exception do
@@ -254,21 +306,58 @@ var
   Buffer: array[0..65535] of Byte;
   N: LongInt;
   X: Integer;
+  Offset, PartialSize, RemoteSize, Written: Int64;
   Cancelled, Failed: Boolean;
+  procedure RemoveEmptyTemp;
+  begin
+    if (Offset = 0) and (Written = 0) then
+      SysUtils.DeleteFile(TempFile);
+  end;
 begin
   Result := False;
   Error := '';
   FS := nil;
   TempFile := LocalFile + '.pftmp';
+  Offset := 0;
+  Written := 0;
+  RemoteSize := -1;
   try
-    if FileExists(TempFile) then
-      SysUtils.DeleteFile(TempFile);
     if not EnsureBinaryMode(Error) then
       Exit;
+    if FileExists(TempFile) then
+    begin
+      PartialSize := LocalPathSize(TempFile);
+      if PartialSize > 0 then
+      begin
+        if FCanResume then
+          RemoteSize := FileSize(RemoteFile);
+        if (RemoteSize >= 0) and (PartialSize <= RemoteSize) then
+          Offset := PartialSize
+        else
+        begin
+          Offset := 0;
+          SysUtils.DeleteFile(TempFile);
+        end;
+      end
+      else
+        SysUtils.DeleteFile(TempFile);
+    end;
+    if (RemoteSize < 0) and FCanResume then
+      RemoteSize := FileSize(RemoteFile);
     if not DataSocket then
     begin
       Error := 'Could not open a passive data connection: ' + SafeErrorText(ResultString, 'unexpected reply.');
+      RemoveEmptyTemp;
       Exit;
+    end;
+    if Offset > 0 then
+    begin
+      X := FTPCommand('REST ' + IntToStr(Offset));
+      if (X div 100) <> 3 then
+      begin
+        Offset := 0;
+        SysUtils.DeleteFile(TempFile);
+      end;
     end;
     X := FTPCommand('RETR ' + RemoteFile);
     if (X div 100) <> 1 then
@@ -276,14 +365,26 @@ begin
       Error := 'Could not download ' + ExtractFileName(RemoteFile) + ': ' +
         SafeErrorText(ResultString, 'server rejected RETR.');
       FDSock.CloseSocket;
+      RemoveEmptyTemp;
       Exit;
     end;
     if not AcceptDataSocket then
     begin
       Error := 'Could not accept the data connection: ' + SafeErrorText(ResultString, 'data channel error.');
+      RemoveEmptyTemp;
       Exit;
     end;
-    FS := TFileStream.Create(TempFile, fmCreate);
+    if Offset > 0 then
+      FS := TFileStream.Create(TempFile, fmOpenReadWrite or fmShareDenyWrite)
+    else
+      FS := TFileStream.Create(TempFile, fmCreate);
+    if Offset > 0 then
+    begin
+      FS.Position := Offset;
+      Written := Offset;
+      if Assigned(OnBytes) then
+        OnBytes(Offset);
+    end;
     Cancelled := False;
     Failed := False;
     repeat
@@ -301,6 +402,7 @@ begin
       if N > 0 then
       begin
         FS.WriteBuffer(Buffer, N);
+        Inc(Written, N);
         if Assigned(OnBytes) then
           OnBytes(N);
       end
@@ -323,7 +425,7 @@ begin
     begin
       FDSock.CloseSocket;
       Error := 'Transfer cancelled.';
-      SysUtils.DeleteFile(TempFile);
+      RemoveEmptyTemp;
       Result := False;
       Exit;
     end;
@@ -331,7 +433,7 @@ begin
     begin
       FDSock.CloseSocket;
       Error := 'Download failed: ' + SafeErrorText(FDSock.LastErrorDesc, 'connection error.');
-      SysUtils.DeleteFile(TempFile);
+      RemoveEmptyTemp;
       Result := False;
       Exit;
     end;
@@ -340,7 +442,16 @@ begin
     if (X div 100) <> 2 then
     begin
       Error := 'Download failed: ' + SafeErrorText(ResultString, 'the server did not confirm the transfer.');
-      SysUtils.DeleteFile(TempFile);
+      RemoveEmptyTemp;
+      Result := False;
+      Exit;
+    end;
+    if (RemoteSize >= 0) and (Written <> RemoteSize) then
+    begin
+      Error := 'Download incomplete: expected ' + IntToStr(RemoteSize) +
+        ' bytes but received ' + IntToStr(Written) + ' bytes. Retry to resume.';
+      if Written > RemoteSize then
+        SysUtils.DeleteFile(TempFile);
       Result := False;
       Exit;
     end;
@@ -370,20 +481,24 @@ begin
       Error := 'Download failed: ' + E.Message;
       if FS <> nil then
         FS.Free;
-      if FileExists(TempFile) then
-        SysUtils.DeleteFile(TempFile);
+      try
+        FDSock.CloseSocket;
+      except
+      end;
+      RemoveEmptyTemp;
     end;
   end;
 end;
 
 function TPowerFTPSend.UploadDirect(const LocalFile, RemoteFile: string;
   OnBytes: TClientTransferBytesEvent; IsCancelled: TClientCancelEvent;
-  out Error: string): Boolean;
+  out Error: string; AStartOffset: Int64): Boolean;
 var
   FS: TFileStream;
   Buffer: array[0..65535] of Byte;
   N: LongInt;
   X: Integer;
+  StartOffset: Int64;
   Cancelled, Failed: Boolean;
 begin
   Result := False;
@@ -395,12 +510,31 @@ begin
       Error := 'The local file no longer exists: ' + LocalFile;
       Exit;
     end;
+    StartOffset := AStartOffset;
+    if StartOffset < 0 then
+      StartOffset := 0;
+    if StartOffset > LocalPathSize(LocalFile) then
+    begin
+      Error := 'The local file is shorter than the resume position.';
+      Exit;
+    end;
     if not EnsureBinaryMode(Error) then
       Exit;
     if not DataSocket then
     begin
       Error := 'Could not open a passive data connection: ' + SafeErrorText(ResultString, 'unexpected reply.');
       Exit;
+    end;
+    if StartOffset > 0 then
+    begin
+      X := FTPCommand('REST ' + IntToStr(StartOffset));
+      if (X div 100) <> 3 then
+      begin
+        Error := 'The server rejected resuming at byte ' + IntToStr(StartOffset) + ': ' +
+          SafeErrorText(ResultString, 'REST failed.');
+        FDSock.CloseSocket;
+        Exit;
+      end;
     end;
     X := FTPCommand('STOR ' + RemoteFile);
     if (X div 100) <> 1 then
@@ -416,6 +550,12 @@ begin
       Exit;
     end;
     FS := TFileStream.Create(LocalFile, fmOpenRead or fmShareDenyWrite);
+    if StartOffset > 0 then
+    begin
+      FS.Position := StartOffset;
+      if Assigned(OnBytes) then
+        OnBytes(StartOffset);
+    end;
     Cancelled := False;
     Failed := False;
     repeat
@@ -821,14 +961,61 @@ function TFTPClient.UploadFile(const LocalFile, RemoteFile: string;
   out Error: string): Boolean;
 var
   S: TPowerFTPSend;
+  FinalPath, PartPath: string;
+  LocalSize, Offset: Int64;
+  PartExists: Boolean;
 begin
+  Error := '';
+  Result := False;
   if not FConnected then
   begin
     Error := 'Not connected.';
+    FLastError := Error;
     Exit(False);
   end;
   S := TPowerFTPSend(FSession);
-  Result := S.UploadDirect(LocalFile, RemoteNormalizeFile(RemoteFile), OnBytes, IsCancelled, Error);
+  FinalPath := RemoteNormalizeFile(RemoteFile);
+  if not S.CanResume then
+  begin
+    Result := S.UploadDirect(LocalFile, FinalPath, OnBytes, IsCancelled, Error);
+    if Result then
+      FLastError := ''
+    else
+      FLastError := Error;
+    Exit;
+  end;
+  LocalSize := LocalPathSize(LocalFile);
+  if LocalSize < 0 then
+  begin
+    Error := 'The local file no longer exists: ' + LocalFile;
+    FLastError := Error;
+    Exit;
+  end;
+  PartPath := FTPUploadPartPath(LocalFile, FinalPath);
+  Offset := S.FileSize(PartPath);
+  PartExists := Offset >= 0;
+  if not PartExists then
+    Offset := 0;
+  if Offset > LocalSize then
+  begin
+    S.DeleteFile(PartPath);
+    Offset := 0;
+    PartExists := False;
+  end;
+  if (not PartExists) or (Offset < LocalSize) then
+  begin
+    Result := S.UploadDirect(LocalFile, PartPath, OnBytes, IsCancelled, Error, Offset);
+    if not Result then
+    begin
+      FLastError := Error;
+      Exit;
+    end;
+  end
+  else if Assigned(OnBytes) and (Offset > 0) then
+    OnBytes(Offset);
+  // Only replace the destination once the resumable part is complete.
+  S.DeleteFile(FinalPath);
+  Result := RenameItem(PartPath, FinalPath, Error);
   if Result then
     FLastError := ''
   else

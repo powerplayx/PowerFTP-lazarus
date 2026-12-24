@@ -32,6 +32,7 @@ type
     FPendingUser: string;
     FCwd: string;
     FRenameFrom: string;
+    FRestOffset: Int64;
     FStop: Boolean;
     FLastDataError: string;
     function Stopping: Boolean;
@@ -632,6 +633,7 @@ begin
   FPendingUser := '';
   FCwd := '/';
   FRenameFrom := '';
+  FRestOffset := 0;
   FStop := False;
   FreeOnTerminate := False;
 end;
@@ -1104,8 +1106,12 @@ var
   FS: TFileStream;
   Buffer: array[0..65535] of Byte;
   N: LongInt;
+  Offset: Int64;
+  SentOk: Boolean;
 begin
   Result := False;
+  Offset := FRestOffset;
+  FRestOffset := 0;
   if not RequireDataProtection then
     Exit;
   if not ResolveVirtual(Arg, False, Virtual, Local) then
@@ -1123,45 +1129,76 @@ begin
     Reply(425, 'Use PASV or EPSV first.');
     Exit;
   end;
-  Reply(150, 'Opening data connection.');
-  if not OpenDataConnection(15000) then
-    Exit;
   FS := nil;
   try
-    FS := TFileStream.Create(Local, fmOpenRead or fmShareDenyWrite);
-    repeat
-      if Stopping then
-        Break;
-      N := FS.Read(Buffer, SizeOf(Buffer));
-      if N <= 0 then
-        Break;
-      FData.SendBuffer(@Buffer, N);
-      if FData.LastError <> 0 then
-        Break;
-    until False;
-    Result := (FData.LastError = 0) and not Stopping;
-    FData.CloseSocket;
-    if Result then
-      Reply(226, 'Transfer complete.')
-    else
-      Reply(426, 'The data connection was interrupted.');
-  except
-    on E: Exception do
-      Reply(451, 'Could not read the file: ' + E.Message);
+    try
+      try
+        FS := TFileStream.Create(Local, fmOpenRead or fmShareDenyWrite);
+      except
+        on E: Exception do
+        begin
+          Reply(550, 'Could not open the file: ' + E.Message);
+          Exit;
+        end;
+      end;
+      if (Offset < 0) or (Offset > FS.Size) then
+      begin
+        Reply(554, 'The restart position is beyond the end of the file.');
+        Exit;
+      end;
+      Reply(150, 'Opening data connection.');
+      if not OpenDataConnection(15000) then
+        Exit;
+      FS.Position := Offset;
+      SentOk := True;
+      repeat
+        if Stopping then
+        begin
+          SentOk := False;
+          Break;
+        end;
+        N := FS.Read(Buffer, SizeOf(Buffer));
+        if N <= 0 then
+          Break;
+        FData.SendBuffer(@Buffer, N);
+        if FData.LastError <> 0 then
+        begin
+          SentOk := False;
+          Break;
+        end;
+      until False;
+      if Stopping or (FData.LastError <> 0) then
+        SentOk := False;
+      FData.CloseSocket;
+      if SentOk then
+      begin
+        Reply(226, 'Transfer complete.');
+        Result := True;
+      end
+      else
+        Reply(426, 'The data connection was interrupted.');
+    except
+      on E: Exception do
+        Reply(451, 'Could not read the file: ' + E.Message);
+    end;
+  finally
+    FS.Free;
+    CloseDataSockets;
   end;
-  FS.Free;
-  CloseDataSockets;
 end;
 
 function TFTPServeClient.HandleStor(const Arg: string): Boolean;
 var
-  Virtual, Local, Temp, RelName: string;
+  Virtual, Local, RelName: string;
   FS: TFileStream;
   Buffer: array[0..65535] of Byte;
   N: LongInt;
-  Ok: Boolean;
+  Offset, ExistingSize: Int64;
+  Failed: Boolean;
 begin
   Result := False;
+  Offset := FRestOffset;
+  FRestOffset := 0;
   if not RequireDataProtection then
     Exit;
   if not ResolveVirtual(Arg, False, Virtual, Local) then
@@ -1184,46 +1221,73 @@ begin
     Reply(425, 'Use PASV or EPSV first.');
     Exit;
   end;
+  if Offset > 0 then
+  begin
+    if not FileExists(Local) then
+    begin
+      Reply(550, 'The file to resume does not exist.');
+      Exit;
+    end;
+    try
+      FS := TFileStream.Create(Local, fmOpenRead or fmShareDenyWrite);
+      try
+        ExistingSize := FS.Size;
+      finally
+        FS.Free;
+      end;
+    except
+      on E: Exception do
+      begin
+        Reply(550, 'Could not open the file: ' + E.Message);
+        Exit;
+      end;
+    end;
+    if Offset > ExistingSize then
+    begin
+      Reply(554, 'The restart position is beyond the end of the file.');
+      Exit;
+    end;
+  end;
   Reply(150, 'Ready to receive.');
   if not OpenDataConnection(15000) then
     Exit;
-  Temp := Local + '.pftmp-' + IntToHex(GetTickCount64, 16);
   FS := nil;
-  Ok := False;
+  Failed := False;
   try
-    FS := TFileStream.Create(Temp, fmCreate);
+    if Offset > 0 then
+    begin
+      FS := TFileStream.Create(Local, fmOpenReadWrite or fmShareDenyWrite);
+      FS.Size := Offset;
+      FS.Position := Offset;
+    end
+    else
+      FS := TFileStream.Create(Local, fmCreate);
     repeat
       if Stopping then
+      begin
+        Failed := True;
         Break;
+      end;
       FillChar(Buffer, SizeOf(Buffer), 0);
       N := FData.RecvBuffer(@Buffer, SizeOf(Buffer));
       if N > 0 then
         FS.WriteBuffer(Buffer, N)
       else
+      begin
+        if N < 0 then
+          Failed := True;
         Break;
+      end;
       if FData.LastError <> 0 then
+      begin
+        Failed := True;
         Break;
+      end;
     until False;
     FS.Free;
     FS := nil;
     FData.CloseSocket;
-    if not Stopping then
-    begin
-      try
-        if FileExists(Local) then
-        begin
-          try
-            FileSetAttr(Local, FileGetAttr(Local) and not faReadOnly);
-          except
-          end;
-          SysUtils.DeleteFile(Local);
-        end;
-        Ok := SysUtils.RenameFile(Temp, Local);
-      except
-        Ok := False;
-      end;
-    end;
-    if Ok then
+    if (not Failed) and not Stopping then
     begin
       RelName := Copy(Virtual, 2, MaxInt);
       FServer.RecordReceived(RelName);
@@ -1231,16 +1295,12 @@ begin
       Result := True;
     end
     else
-    begin
-      SysUtils.DeleteFile(Temp);
-      Reply(426, 'The upload could not be completed.');
-    end;
+      Reply(426, 'The upload was interrupted; its partial data was kept for resume.');
   except
     on E: Exception do
     begin
       if FS <> nil then
         FS.Free;
-      SysUtils.DeleteFile(Temp);
       Reply(426, 'The upload failed: ' + E.Message);
     end;
   end;
@@ -1660,6 +1720,7 @@ procedure TFTPServeClient.HandleClient;
 var
   Cmd, Arg, Local: string;
   X: Integer;
+  RestValue: Int64;
 begin
   if not Reply(220, 'PowerFTP receiver ready.') then
     Exit;
@@ -1692,11 +1753,11 @@ begin
     begin
       if FUseTls then
         ReplyLines(211, ['Features:', ' UTF8', ' PASV', ' EPSV', ' MLSD', ' SIZE', ' MDTM',
-          ' AUTH TLS', ' PBSZ', ' PROT', ' SITE RMDTREE'
+          ' REST STREAM', ' AUTH TLS', ' PBSZ', ' PROT', ' SITE RMDTREE'
           {$IFDEF UNIX}, ' SITE CHMOD'{$ENDIF}])
       else
         ReplyLines(211, ['Features:', ' UTF8', ' PASV', ' EPSV', ' MLSD', ' SIZE', ' MDTM',
-          ' SITE RMDTREE' {$IFDEF UNIX}, ' SITE CHMOD'{$ENDIF}]);
+          ' REST STREAM', ' SITE RMDTREE' {$IFDEF UNIX}, ' SITE CHMOD'{$ENDIF}]);
       Continue;
     end;
     if Cmd = 'SYST' then
@@ -1819,7 +1880,13 @@ begin
     end;
     if Cmd = 'REST' then
     begin
-      Reply(502, 'Resume is not supported.');
+      if TryStrToInt64(Trim(Arg), RestValue) and (RestValue >= 0) then
+      begin
+        FRestOffset := RestValue;
+        Reply(350, 'Restarting at ' + IntToStr(RestValue) + '. Send RETR or STOR.');
+      end
+      else
+        Reply(501, 'A non-negative restart position is required.');
       Continue;
     end;
     if Cmd = 'PASV' then
@@ -1930,7 +1997,7 @@ begin
     end;
     if Cmd = 'HELP' then
     begin
-      Reply(214, 'Commands: AUTH USER PASS PBSZ PROT SYST FEAT OPTS PWD CWD CDUP TYPE PASV EPSV LIST MLSD RETR STOR SIZE MDTM DELE MKD RMD RNFR RNTO ABOR NOOP SITE RMDTREE QUIT');
+      Reply(214, 'Commands: AUTH USER PASS PBSZ PROT SYST FEAT OPTS PWD CWD CDUP TYPE PASV EPSV LIST MLSD RETR STOR SIZE MDTM DELE MKD RMD RNFR RNTO ABOR REST NOOP SITE RMDTREE QUIT');
       Continue;
     end;
     Reply(502, 'Command not implemented.');
