@@ -504,7 +504,7 @@ begin
   LastFile := TFTPServer(FServer).LastReceivedFile;
   if FRunning and (LastFile <> '') then
     FLastLabel.Caption := 'Last received: ' + ExtractFileName(LastFile) + '  ·  ' +
-      FormatDateTime('hh:nn:ss', TFTPServer(FServer).LastReceivedTime)
+      ModTimeText(TFTPServer(FServer).LastReceivedTime)
   else if FRunning then
     FLastLabel.Caption := 'No files received yet.'
   else

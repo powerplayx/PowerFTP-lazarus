@@ -8,7 +8,7 @@ uses
   SysUtils, Classes, DateUtils;
 
 const
-  PowerFTPVersion = '1.28';
+  PowerFTPVersion = '1.29';
   PowerFTPAppName = 'PowerFTP';
 
   PaneLocal = 'local';
@@ -853,7 +853,7 @@ begin
   if Value = 0 then
     Result := '—'
   else
-    Result := FormatDateTime('mmm d, hh:nn', Value);
+    Result := FormatDateTime('yyyy"-"mm"-"dd hh":"nn":"ss', Value);
 end;
 
 function ReceiverLinkEncode(Invite: TReceiverInvite): string;

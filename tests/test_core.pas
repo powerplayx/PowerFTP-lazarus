@@ -439,6 +439,14 @@ begin
     'column order is case-insensitive and keeps all keys');
 end;
 
+procedure TestDateTimeText;
+begin
+  CheckEqualText('2026-01-02 03:04:05',
+    ModTimeText(EncodeDate(2026, 1, 2) + EncodeTime(3, 4, 5, 0)),
+    'modified datetime uses yyyy-mm-dd hh:nn:ss');
+  CheckEqualText('—', ModTimeText(0), 'unknown modified datetime is a dash');
+end;
+
 begin
   WorkDir := '/tmp/powerftp-core-tests-' + IntToStr(GetProcessID);
   if DirectoryExists(WorkDir) then
@@ -453,6 +461,7 @@ begin
     TestCrypto;
     TestStorage;
     TestColumnOrder;
+    TestDateTimeText;
     TestFileOps;
     TestDuplicateNames;
     if Failures = 0 then
