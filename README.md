@@ -58,7 +58,8 @@ Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
   `*` and `?` wildcards are supported (e.g. `*.txt`; `*.*` matches every name). After filtering,
   Ctrl+A or the right-click menu's Select all matching checks the visible matches. Sorting,
   resizable columns, a pinned checkbox column, an extension column, remote permission and owner
-  columns, and horizontal/vertical scrolling are implemented in the custom file grid.
+  columns, and horizontal/vertical scrolling are implemented in the custom file grid. Columns
+  auto-fit to the startup contents; drag any header divider to resize them.
 - **Selection** by checkbox or highlighted row, with Shift+click to check every row in a range
   and Ctrl+click to toggle an item, Select all, Unselect, Reverse selection and a lazy
   local/remote folder Tree in the right-click/long-press menu (Ctrl+A, Ctrl+U, Ctrl+T).
@@ -130,8 +131,8 @@ override either. To package an existing `dist\PowerFTP.exe` without recompiling:
 build-msi.bat -SkipBuild -WixDir "C:\Program Files (x86)\WiX Toolset v3.14\bin"
 ```
 
-The result is `dist\PowerFTP-1.26-win64.msi`. Installation requires elevation. This build reports
-version 1.26 (0.93 + build 33/100). The upstream feature baseline remains v0.9.3. Neither the
+The result is `dist\PowerFTP-1.27-win64.msi`. Installation requires elevation. This build reports
+version 1.27 (0.93 + build 34/100). The upstream feature baseline remains v0.9.3. Neither the
 executable nor the MSI is code-signed, so sign both with your own certificate before public
 distribution.
 

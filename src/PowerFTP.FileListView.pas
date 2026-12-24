@@ -37,6 +37,8 @@ type
     FOnPropertiesRequest: TFileViewNotify;
     FManualColumns: Boolean;
     FColumnWidths: array[TFileColumn] of Integer;
+    FAutoFitWidths: array[TFileColumn] of Integer;
+    FColumnAutoFitDone: Boolean;
     FColumns: array[0..5] of TFileColumn;
     FColumnCount: Integer;
     FColumnLefts: array[0..5] of Integer;
@@ -82,6 +84,8 @@ type
     procedure DrawFileGlyph(AX, AY, ASize: Integer; AColor: TColor);
     procedure DrawScrollbars(const P: TThemePalette; VTrackTop, VTrackH, VThumbTop, VThumbH: Integer);
     procedure DrawHScrollbar(const P: TThemePalette; HTrackW, HThumbLeft, HThumbW: Integer);
+    function ColumnDividerAt(X, Y: Integer): Integer;
+    procedure AutoFitColumns;
   protected
     procedure Paint; override;
     procedure Resize; override;
@@ -136,7 +140,59 @@ const
   BaseColumnWidths: array[TFileColumn] of Integer =
     (135, 96, 88, 52, 54, 98);
 
+function FileColumnCaption(AColumn: TFileColumn): string;
+begin
+  case AColumn of
+    fcName: Result := 'Name';
+    fcExtension: Result := 'File Extension';
+    fcPermission: Result := 'Permission';
+    fcOwner: Result := 'Owner';
+    fcSize: Result := 'Size';
+    fcModified: Result := 'Modified';
+  else
+    Result := '';
+  end;
+end;
+
+function FileColumnCellText(E: TFileEntry; AColumn: TFileColumn): string;
+var
+  Ext: string;
+begin
+  case AColumn of
+    fcName: Result := E.Name;
+    fcExtension:
+      begin
+        if E.IsDirectory then
+          Result := '—'
+        else
+        begin
+          Ext := E.FileExtension;
+          if Ext = '' then
+            Result := '—'
+          else
+            Result := Ext;
+        end;
+      end;
+    fcPermission: if E.Permission = '' then Result := '—' else Result := E.Permission;
+    fcOwner: if E.Owner = '' then Result := '—' else Result := E.Owner;
+    fcSize:
+      if E.IsDirectory then
+        Result := '—'
+      else
+        Result := FileSizeText(E.Size);
+    fcModified:
+      if E.Modified = 0 then
+        Result := '—'
+      else
+        Result := ModTimeText(E.Modified);
+  else
+    Result := '';
+  end;
+end;
+
 constructor TFileListView.Create(AOwner: TComponent);
+var
+  Col: TFileColumn;
 begin
   inherited Create(AOwner);
   ParentFont := True;
@@ -154,12 +210,13 @@ begin
   FScrollX := 0;
   FEmptyTitle := '';
   FEmptyDetail := '';
-  FColumnWidths[fcName] := BaseColumnWidths[fcName];
-  FColumnWidths[fcExtension] := BaseColumnWidths[fcExtension];
-  FColumnWidths[fcPermission] := BaseColumnWidths[fcPermission];
-  FColumnWidths[fcOwner] := BaseColumnWidths[fcOwner];
-  FColumnWidths[fcSize] := BaseColumnWidths[fcSize];
-  FColumnWidths[fcModified] := BaseColumnWidths[fcModified];
+  for Col := Low(TFileColumn) to High(TFileColumn) do
+  begin
+    FColumnWidths[Col] := Px(BaseColumnWidths[Col]);
+    FAutoFitWidths[Col] := FColumnWidths[Col];
+  end;
+  FManualColumns := False;
+  FColumnAutoFitDone := False;
   FCheckWidth := Px(40);
   FHeaderHeight := Px(38);
   FRowHeight := Px(46);
@@ -198,6 +255,8 @@ begin
   if FShowRemoteColumns <> Value then
   begin
     FShowRemoteColumns := Value;
+    if not FManualColumns then
+      FColumnAutoFitDone := False;
     Invalidate;
   end;
 end;
@@ -248,8 +307,64 @@ end;
 procedure TFileListView.SetColumnWidth(AColumn: TFileColumn; AWidth: Integer);
 begin
   FManualColumns := True;
-  FColumnWidths[AColumn] := Max(Px(40), AWidth);
+  FColumnWidths[AColumn] := Max(Px(44), AWidth);
   Invalidate;
+end;
+
+function TFileListView.ColumnDividerAt(X, Y: Integer): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  if (Y < 0) or (Y >= FHeaderHeight) or (X < FCheckWidth) or (X > FContentWidth) then
+    Exit;
+  for I := 0 to FColumnCount - 1 do
+    if Abs(X - FColumnRights[I]) <= Px(5) then
+      Exit(I);
+end;
+
+procedure TFileListView.AutoFitColumns;
+var
+  I, J, W, ArrowW, IconSize, NameOffset: Integer;
+  E: TFileEntry;
+begin
+  IconSize := Min(Px(20), FRowHeight - Px(16));
+  Canvas.Font.Name := UiFontName;
+  Canvas.Font.Size := Round(Max(6.5, 7.5 * GuiScale));
+  Canvas.Font.Bold := False;
+  ArrowW := Max(Px(8), Canvas.TextWidth('▲'));
+  Canvas.Font.Size := Round(Max(7.0, 8.0 * GuiScale));
+  Canvas.Font.Bold := True;
+  for I := 0 to FColumnCount - 1 do
+  begin
+    W := Px(8) + Canvas.TextWidth(FileColumnCaption(FColumns[I])) + Px(5) + ArrowW + Px(8);
+    FAutoFitWidths[FColumns[I]] := Max(Px(44), W);
+  end;
+  Canvas.Font.Name := UiFontName;
+  Canvas.Font.Size := Round(Max(8.0, 10.0 * GuiScale));
+  NameOffset := Px(8) + IconSize + Px(8);
+  for I := 0 to FItems.Count - 1 do
+  begin
+    E := TFileEntry(FItems[I]);
+    Canvas.Font.Bold := E.IsDirectory;
+    W := NameOffset + Canvas.TextWidth(E.Name) + Px(8);
+    if W > FAutoFitWidths[fcName] then
+      FAutoFitWidths[fcName] := W;
+  end;
+  Canvas.Font.Size := Round(Max(8.0, 9.5 * GuiScale));
+  Canvas.Font.Bold := False;
+  for I := 0 to FColumnCount - 1 do
+  begin
+    if FColumns[I] = fcName then
+      Continue;
+    for J := 0 to FItems.Count - 1 do
+    begin
+      E := TFileEntry(FItems[J]);
+      W := Px(8) + Canvas.TextWidth(FileColumnCellText(E, FColumns[I])) + Px(8);
+      if W > FAutoFitWidths[FColumns[I]] then
+        FAutoFitWidths[FColumns[I]] := W;
+    end;
+  end;
 end;
 
 procedure TFileListView.ResetScroll;
@@ -505,7 +620,7 @@ var
   P: TThemePalette;
   Bg, ListBg, BorderColor: TColor;
   R, BodyR, HeaderR, RowR, ClipR, TextR: TRect;
-  I, J, Y, VisibleRows, Col: Integer;
+  I, J, Y, VisibleRows: Integer;
   E: TFileEntry;
   SortArrow: string;
   ChkState: Integer;
@@ -541,14 +656,15 @@ begin
   FScrollWidth := Px(14);
   FHScrollHeight := Px(14);
   FContentWidth := Max(1, ClientWidth - FScrollWidth);
+  if (not FManualColumns) and (not FColumnAutoFitDone) and (FItems.Count > 0) then
+  begin
+    AutoFitColumns;
+    FColumnAutoFitDone := True;
+  end;
   if not FManualColumns then
   begin
-    FColumnWidths[fcName] := Px(BaseColumnWidths[fcName]);
-    FColumnWidths[fcExtension] := Px(BaseColumnWidths[fcExtension]);
-    FColumnWidths[fcPermission] := Px(BaseColumnWidths[fcPermission]);
-    FColumnWidths[fcOwner] := Px(BaseColumnWidths[fcOwner]);
-    FColumnWidths[fcSize] := Px(BaseColumnWidths[fcSize]);
-    FColumnWidths[fcModified] := Px(BaseColumnWidths[fcModified]);
+    for I := 0 to FColumnCount - 1 do
+      FColumnWidths[FColumns[I]] := FAutoFitWidths[FColumns[I]];
   end;
   FTotalWidth := FCheckWidth;
   for I := 0 to FColumnCount - 1 do
@@ -635,17 +751,7 @@ begin
   Canvas.ClipRect := ContentClip;
   for I := 0 to FColumnCount - 1 do
   begin
-    Col := Ord(FColumns[I]);
-    case FColumns[I] of
-      fcName: HeaderText := 'Name';
-      fcExtension: HeaderText := 'File Extension';
-      fcPermission: HeaderText := 'Permission';
-      fcOwner: HeaderText := 'Owner';
-      fcSize: HeaderText := 'Size';
-      fcModified: HeaderText := 'Modified';
-    else
-      HeaderText := '';
-    end;
+    HeaderText := FileColumnCaption(FColumns[I]);
     Canvas.Brush.Style := bsClear;
     Canvas.Font.Name := UiFontName;
     Canvas.Font.Size := Round(Max(7.0, 8.0 * GuiScale));
@@ -881,39 +987,7 @@ begin
 
   Canvas.Font.Size := Round(Max(8.0, 9.5 * GuiScale));
   Canvas.Font.Bold := False;
-  case AColumn of
-    fcExtension:
-      begin
-        if E.IsDirectory then
-          Txt := '—'
-        else
-        begin
-          Ext := E.FileExtension;
-          if Ext = '' then
-            Txt := '—'
-          else
-            Txt := Ext;
-        end;
-      end;
-    fcPermission: if E.Permission = '' then Txt := '—' else Txt := E.Permission;
-    fcOwner: if E.Owner = '' then Txt := '—' else Txt := E.Owner;
-    fcSize:
-      begin
-        if E.IsDirectory then
-          Txt := '—'
-        else
-          Txt := FileSizeText(E.Size);
-      end;
-    fcModified:
-      begin
-        if E.Modified = 0 then
-          Txt := '—'
-        else
-          Txt := ModTimeText(E.Modified);
-      end;
-  else
-    Txt := '';
-  end;
+  Txt := FileColumnCellText(E, AColumn);
   Canvas.Font.Color := P.TextMuted;
   Y := R.Top + (R.Bottom - R.Top - Canvas.TextHeight('Ag')) div 2;
   TxtX := R.Left + Px(8);
@@ -1010,7 +1084,7 @@ end;
 
 procedure TFileListView.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
 var
-  I, Col, RowIndex, AnchorIndex: Integer;
+  I, DividerIndex, RowIndex, AnchorIndex: Integer;
   E: TFileEntry;
   Tick: QWord;
   R: TRect;
@@ -1071,17 +1145,18 @@ begin
       Exit;
     end;
     // Column divider hit testing.
-    for I := 0 to FColumnCount - 1 do
+    DividerIndex := ColumnDividerAt(X, Y);
+    if DividerIndex >= 0 then
     begin
-      if (Abs(X - FColumnRights[I]) <= Px(5)) and (FColumns[I] <> fcName) then
-      begin
-        FDragMode := 1;
-        FResizeColumn := FColumns[I];
-        FResizeStartX := X;
-        FResizeStartWidth := FColumnWidths[FColumns[I]];
-        MouseCapture := True;
-        Exit;
-      end;
+      FDragMode := 1;
+      FResizeColumn := FColumns[DividerIndex];
+      FResizeStartX := X;
+      FResizeStartWidth := FColumnWidths[FResizeColumn];
+      FLastClickIndex := -1;
+      FLongTimer.Enabled := False;
+      Cursor := crHSplit;
+      MouseCapture := True;
+      Exit;
     end;
     for I := 0 to FColumnCount - 1 do
     begin
@@ -1190,6 +1265,7 @@ begin
 
   if FDragMode = 1 then
   begin
+    Cursor := crHSplit;
     if ssLeft in Shift then
     begin
       NewWidth := FResizeStartWidth + (X - FResizeStartX);
@@ -1223,6 +1299,10 @@ begin
     end;
     Exit;
   end;
+  if ColumnDividerAt(X, Y) >= 0 then
+    Cursor := crHSplit
+  else if Cursor <> crDefault then
+    Cursor := crDefault;
   NewHot := -1;
   if (Y >= FBodyTop) and (Y <= FBodyBottom) and (X >= 0) and (X <= FContentWidth) then
   begin
@@ -1244,6 +1324,7 @@ begin
   FMouseIsDown := False;
   FDragMode := 0;
   MouseCapture := False;
+  Cursor := crDefault;
   if (Button = mbLeft) then
   begin
     FPressIndex := -1;
@@ -1258,6 +1339,8 @@ begin
     FHotIndex := -1;
     Invalidate;
   end;
+  if FDragMode <> 1 then
+    Cursor := crDefault;
 end;
 
 procedure TFileListView.KeyDown(var Key: Word; Shift: TShiftState);
