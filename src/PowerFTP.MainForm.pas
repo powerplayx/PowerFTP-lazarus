@@ -1785,6 +1785,8 @@ begin
   FHiddenToggle.Checked := FSettings.ShowHiddenFiles;
   FLocalPane.SetShowHidden(FSettings.ShowHiddenFiles);
   FRemotePane.SetShowHidden(FSettings.ShowHiddenFiles);
+  FLocalPane.SetColumnOrder(FSettings.ColumnOrder);
+  FRemotePane.SetColumnOrder(FSettings.ColumnOrder);
   FRemotePane.SetDisconnected;
   SetPaneMode(PaneModeNormalize(FSettings.PaneMode), False);
 
@@ -3779,10 +3781,12 @@ var
   OldTheme: string;
   OldHidden: Boolean;
   OldZoom: Integer;
+  OldColumnOrder: string;
 begin
   OldTheme := FSettings.Theme;
   OldHidden := FSettings.ShowHiddenFiles;
   OldZoom := FSettings.ZoomPercent;
+  OldColumnOrder := FSettings.ColumnOrder;
   if not RunSettingsDialog(Self, FSettings) then
     Exit;
   if not SameText(OldTheme, FSettings.Theme) then
@@ -3795,6 +3799,11 @@ begin
     FHiddenToggle.Checked := FSettings.ShowHiddenFiles;
     FLocalPane.SetShowHidden(FSettings.ShowHiddenFiles);
     FRemotePane.SetShowHidden(FSettings.ShowHiddenFiles);
+  end;
+  if OldColumnOrder <> FSettings.ColumnOrder then
+  begin
+    FLocalPane.SetColumnOrder(FSettings.ColumnOrder);
+    FRemotePane.SetColumnOrder(FSettings.ColumnOrder);
   end;
   SaveSettingsSafe;
   UpdateHeader;

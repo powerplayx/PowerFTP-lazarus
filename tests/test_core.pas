@@ -235,6 +235,7 @@ begin
     Settings.ZoomPercent := 125;
     Settings.LastSiteId := 's1';
     Settings.ServePassword := 'serve-only';
+    Settings.ColumnOrder := 'size, modified, size, bogus';
     Store.SaveSettings(Settings);
     Settings.Free;
     LoadedSettings := Store.LoadSettings;
@@ -243,6 +244,8 @@ begin
       Check(LoadedSettings.ZoomPercent = 125, 'settings zoom roundtrip');
       CheckEqualText('s1', LoadedSettings.LastSiteId, 'settings last site roundtrip');
       CheckEqualText('serve-only', LoadedSettings.ServePassword, 'serve password roundtrip');
+      CheckEqualText('size,modified,name,extension,permission,owner',
+        LoadedSettings.ColumnOrder, 'column order roundtrip and sanitize');
     finally
       LoadedSettings.Free;
     end;
@@ -417,6 +420,25 @@ begin
   end;
 end;
 
+procedure TestColumnOrder;
+var
+  Settings: TAppSettings;
+begin
+  Settings := TAppSettings.Create;
+  try
+    CheckEqualText(DefaultColumnOrder, Settings.ColumnOrder, 'default column order');
+  finally
+    Settings.Free;
+  end;
+  CheckEqualText('modified,name,extension,permission,owner,size',
+    NormalizeColumnOrder('modified,name'), 'column order appends missing columns in default order');
+  CheckEqualText(DefaultColumnOrder, NormalizeColumnOrder(''),
+    'empty column order falls back to default');
+  CheckEqualText('owner,extension,size,permission,modified,name',
+    NormalizeColumnOrder('OWNER,extension,size,permission,modified,name'),
+    'column order is case-insensitive and keeps all keys');
+end;
+
 begin
   WorkDir := '/tmp/powerftp-core-tests-' + IntToStr(GetProcessID);
   if DirectoryExists(WorkDir) then
@@ -430,6 +452,7 @@ begin
     TestReceiverLink;
     TestCrypto;
     TestStorage;
+    TestColumnOrder;
     TestFileOps;
     TestDuplicateNames;
     if Failures = 0 then

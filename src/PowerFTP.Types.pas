@@ -8,7 +8,7 @@ uses
   SysUtils, Classes, DateUtils;
 
 const
-  PowerFTPVersion = '1.27';
+  PowerFTPVersion = '1.28';
   PowerFTPAppName = 'PowerFTP';
 
   PaneLocal = 'local';
@@ -18,6 +18,14 @@ const
   ThemeDark = 'dark';
   ThemeLight = 'light';
   ThemeBlue = 'blue';
+
+  ColumnKeyName = 'name';
+  ColumnKeyExtension = 'extension';
+  ColumnKeyPermission = 'permission';
+  ColumnKeyOwner = 'owner';
+  ColumnKeySize = 'size';
+  ColumnKeyModified = 'modified';
+  DefaultColumnOrder = 'name,extension,permission,owner,size,modified';
 
   ProtocolFTP = 'ftp';
   ProtocolFTPS = 'ftps';
@@ -69,6 +77,7 @@ type
     ShowHiddenFiles: Boolean;
     ZoomPercent: Integer;
     PaneMode: string;
+    ColumnOrder: string;
     ServeRoot: string;
     ServeUsername: string;
     ServePassword: string;
@@ -115,6 +124,8 @@ function AppZoomNormalize(Percent: Integer): Integer;
 function PaneModeValid(const Mode: string): Boolean;
 function PaneModeNormalize(const Mode: string): string;
 function PaneModeDisplayName(const Mode: string): string;
+function NormalizeColumnOrder(const Value: string): string;
+function ColumnDisplayName(const Key: string): string;
 
 function SiteId: string;
 function MakeUniqueName(const Desired: string; Existing: TStrings): string;
@@ -236,6 +247,7 @@ begin
   ShowHiddenFiles := False;
   ZoomPercent := 100;
   PaneMode := PaneBoth;
+  ColumnOrder := DefaultColumnOrder;
   ServeRoot := '';
   ServeUsername := '';
   ServePassword := '';
@@ -343,6 +355,71 @@ begin
     Result := 'Remote'
   else
     Result := 'Both';
+end;
+
+function NormalizeColumnOrder(const Value: string): string;
+const
+  Keys: array[0..5] of string = (
+    ColumnKeyName, ColumnKeyExtension, ColumnKeyPermission,
+    ColumnKeyOwner, ColumnKeySize, ColumnKeyModified
+  );
+var
+  Rest, Token: string;
+  Seen: array[0..5] of Boolean;
+  I, Comma: Integer;
+  procedure AppendKey(const Key: string);
+  begin
+    if Result <> '' then
+      Result := Result + ',';
+    Result := Result + Key;
+  end;
+begin
+  Result := '';
+  for I := 0 to High(Seen) do
+    Seen[I] := False;
+  Rest := Trim(Value);
+  while Rest <> '' do
+  begin
+    Comma := Pos(',', Rest);
+    if Comma > 0 then
+    begin
+      Token := LowerCase(Trim(Copy(Rest, 1, Comma - 1)));
+      Delete(Rest, 1, Comma);
+    end
+    else
+    begin
+      Token := LowerCase(Trim(Rest));
+      Rest := '';
+    end;
+    for I := 0 to High(Keys) do
+      if (Token = Keys[I]) and (not Seen[I]) then
+      begin
+        AppendKey(Keys[I]);
+        Seen[I] := True;
+        Break;
+      end;
+  end;
+  for I := 0 to High(Keys) do
+    if not Seen[I] then
+      AppendKey(Keys[I]);
+end;
+
+function ColumnDisplayName(const Key: string): string;
+begin
+  if Key = ColumnKeyName then
+    Result := 'Name'
+  else if Key = ColumnKeyExtension then
+    Result := 'File Extension'
+  else if Key = ColumnKeyPermission then
+    Result := 'Permission'
+  else if Key = ColumnKeyOwner then
+    Result := 'Owner'
+  else if Key = ColumnKeySize then
+    Result := 'Size'
+  else if Key = ColumnKeyModified then
+    Result := 'Modified'
+  else
+    Result := Key;
 end;
 
 function SiteId: string;

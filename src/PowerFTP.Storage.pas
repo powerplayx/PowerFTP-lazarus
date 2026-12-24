@@ -475,6 +475,7 @@ begin
     end;
     Settings.PaneMode := PaneModeNormalize(PaneValue);
     Settings.ShowRemotePane := Settings.PaneMode <> PaneLocal;
+    Settings.ColumnOrder := NormalizeColumnOrder(JsonGetString(Root, 'columnOrder', DefaultColumnOrder));
     Settings.ShowHiddenFiles := JsonGetBool(Root, 'showHiddenFiles', False);
     ZoomValue := JsonGetInt(Root, 'zoomPercent', 100);
     Settings.ZoomPercent := AppZoomNormalize(ZoomValue);
@@ -510,6 +511,7 @@ begin
     Root.Add('maximized', Settings.Maximized);
     Root.Add('showRemotePane', Mode <> PaneLocal);
     Root.Add('paneMode', Mode);
+    Root.Add('columnOrder', NormalizeColumnOrder(Settings.ColumnOrder));
     Root.Add('showHiddenFiles', Settings.ShowHiddenFiles);
     Root.Add('zoomPercent', AppZoomNormalize(Settings.ZoomPercent));
     Root.Add('serveRoot', Settings.ServeRoot);

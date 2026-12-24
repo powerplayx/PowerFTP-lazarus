@@ -20,6 +20,7 @@ type
   private
     FItems: TList;
     FShowRemoteColumns: Boolean;
+    FColumnOrder: string;
     FSortColumn: TFileColumn;
     FSortAscending: Boolean;
     FSelectedIndex: Integer;
@@ -86,6 +87,7 @@ type
     procedure DrawHScrollbar(const P: TThemePalette; HTrackW, HThumbLeft, HThumbW: Integer);
     function ColumnDividerAt(X, Y: Integer): Integer;
     procedure AutoFitColumns;
+    procedure BuildVisibleColumns;
   protected
     procedure Paint; override;
     procedure Resize; override;
@@ -100,6 +102,7 @@ type
     destructor Destroy; override;
     procedure ApplyTheme;
     procedure SetShowRemoteColumns(const Value: Boolean);
+    procedure SetColumnOrder(const Value: string);
     procedure SetSort(const AColumn: TFileColumn; AAscending: Boolean);
     procedure SetEmptyTitle(const Value: string);
     procedure SetEmptyDetail(const Value: string);
@@ -140,18 +143,42 @@ const
   BaseColumnWidths: array[TFileColumn] of Integer =
     (135, 96, 88, 52, 54, 98);
 
-function FileColumnCaption(AColumn: TFileColumn): string;
+function FileColumnKey(AColumn: TFileColumn): string;
 begin
   case AColumn of
-    fcName: Result := 'Name';
-    fcExtension: Result := 'File Extension';
-    fcPermission: Result := 'Permission';
-    fcOwner: Result := 'Owner';
-    fcSize: Result := 'Size';
-    fcModified: Result := 'Modified';
+    fcName: Result := ColumnKeyName;
+    fcExtension: Result := ColumnKeyExtension;
+    fcPermission: Result := ColumnKeyPermission;
+    fcOwner: Result := ColumnKeyOwner;
+    fcSize: Result := ColumnKeySize;
+    fcModified: Result := ColumnKeyModified;
   else
     Result := '';
   end;
+end;
+
+function FileColumnCaption(AColumn: TFileColumn): string;
+begin
+  Result := ColumnDisplayName(FileColumnKey(AColumn));
+end;
+
+function TryFileColumnFromKey(const Key: string; out AColumn: TFileColumn): Boolean;
+begin
+  Result := True;
+  if Key = ColumnKeyName then
+    AColumn := fcName
+  else if Key = ColumnKeyExtension then
+    AColumn := fcExtension
+  else if Key = ColumnKeyPermission then
+    AColumn := fcPermission
+  else if Key = ColumnKeyOwner then
+    AColumn := fcOwner
+  else if Key = ColumnKeySize then
+    AColumn := fcSize
+  else if Key = ColumnKeyModified then
+    AColumn := fcModified
+  else
+    Result := False;
 end;
 
 function FileColumnCellText(E: TFileEntry; AColumn: TFileColumn): string;
@@ -201,6 +228,7 @@ begin
   ControlStyle := ControlStyle + [csOpaque];
   FItems := TList.Create;
   FShowRemoteColumns := False;
+  FColumnOrder := DefaultColumnOrder;
   FSortColumn := fcName;
   FSortAscending := True;
   FSelectedIndex := -1;
@@ -266,6 +294,45 @@ begin
   FSortColumn := AColumn;
   FSortAscending := AAscending;
   Invalidate;
+end;
+
+procedure TFileListView.SetColumnOrder(const Value: string);
+var
+  Normalized: string;
+begin
+  Normalized := NormalizeColumnOrder(Value);
+  if FColumnOrder <> Normalized then
+  begin
+    FColumnOrder := Normalized;
+    FScrollX := 0;
+    Invalidate;
+  end;
+end;
+
+procedure TFileListView.BuildVisibleColumns;
+var
+  Rest, Key: string;
+  Comma: Integer;
+  Col: TFileColumn;
+begin
+  FColumnCount := 0;
+  Rest := FColumnOrder + ',';
+  while Rest <> '' do
+  begin
+    Comma := Pos(',', Rest);
+    if Comma = 0 then
+      Break;
+    Key := Copy(Rest, 1, Comma - 1);
+    Delete(Rest, 1, Comma);
+    if not TryFileColumnFromKey(Key, Col) then
+      Continue;
+    if (not FShowRemoteColumns) and (Col in [fcPermission, fcOwner]) then
+      Continue;
+    if FColumnCount > High(FColumns) then
+      Break;
+    FColumns[FColumnCount] := Col;
+    Inc(FColumnCount);
+  end;
 end;
 
 procedure TFileListView.SetEmptyTitle(const Value: string);
@@ -638,18 +705,7 @@ begin
     Bg := P.Back;
 
   // Layout pass: choose displayed columns and widths.
-  if FShowRemoteColumns then
-  begin
-    FColumns[0] := fcName; FColumns[1] := fcExtension; FColumns[2] := fcPermission;
-    FColumns[3] := fcOwner; FColumns[4] := fcSize; FColumns[5] := fcModified;
-    FColumnCount := 6;
-  end
-  else
-  begin
-    FColumns[0] := fcName; FColumns[1] := fcExtension; FColumns[2] := fcSize;
-    FColumns[3] := fcModified;
-    FColumnCount := 4;
-  end;
+  BuildVisibleColumns;
   FCheckWidth := Px(40);
   FHeaderHeight := Px(38);
   FRowHeight := Px(46);
@@ -761,17 +817,7 @@ begin
     TextR := Rect(TxtX, 0, FColumnRights[I] - Px(4), FHeaderHeight);
     Canvas.TextOut(TextR.Left, (FHeaderHeight - Canvas.TextHeight(HeaderText)) div 2,
       FitText(Canvas, HeaderText, Max(Px(10), TextR.Right - TextR.Left)));
-    if (FColumns[I] = FSortColumn) and (I = 0) then
-    begin
-      SortArrow := '▲';
-      if not FSortAscending then
-        SortArrow := '▼';
-      Canvas.Font.Size := Round(Max(6.5, 7.5 * GuiScale));
-      Canvas.Font.Color := P.Accent;
-      Canvas.TextOut(TextR.Left + Canvas.TextWidth('Name') + Px(5),
-        (FHeaderHeight - Canvas.TextHeight(SortArrow)) div 2, SortArrow);
-    end
-    else if FColumns[I] = FSortColumn then
+    if FColumns[I] = FSortColumn then
     begin
       SortArrow := '▲';
       if not FSortAscending then

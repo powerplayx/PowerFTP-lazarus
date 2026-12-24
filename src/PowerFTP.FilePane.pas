@@ -96,6 +96,7 @@ type
     procedure SetEntries(const APath: string; AEntries: TList; AConnected: Boolean; AClearFilter: Boolean);
     procedure SetDisconnected;
     procedure SetShowHidden(AValue: Boolean);
+    procedure SetColumnOrder(const AOrder: string);
     procedure SetDropHintText(const AValue: string);
     procedure SetEmptyState(const ATitle, ADetail: string);
     procedure RefreshFilter;
@@ -668,6 +669,12 @@ begin
     if FList <> nil then
       ApplyVisible(True);
   end;
+end;
+
+procedure TFilePane.SetColumnOrder(const AOrder: string);
+begin
+  if FList <> nil then
+    FList.SetColumnOrder(AOrder);
 end;
 
 procedure TFilePane.SetDropHintText(const AValue: string);
