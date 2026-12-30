@@ -3,7 +3,7 @@
   <Product Id="*"
            Name="PowerFTP"
            Language="1033"
-           Version="1.31"
+           Version="1.32"
            Manufacturer="PowerFTP"
            UpgradeCode="60335F36-A951-4A86-9A6E-25D55B286DDC">
     <Package InstallerVersion="500"
@@ -50,6 +50,7 @@
       <Component Id="Documentation" Guid="875E35CC-EBDB-4D41-815D-53929E3D244C" Win64="yes">
         <File Id="LicenseFile" Name="LICENSE" Source="..\LICENSE" KeyPath="yes" />
         <File Id="ThirdPartyNotices" Name="THIRD-PARTY-NOTICES.md" Source="..\THIRD-PARTY-NOTICES.md" />
+        <File Id="CABundle" Name="cacert.pem" Source="..\dist\cacert.pem" />
       </Component>
       <Component Id="OpenSslRuntime" Guid="A3183083-A142-4AEE-97E2-E60AD723A255" Win64="yes">
         <File Id="LibCrypto" Name="libcrypto-3-x64.dll" Source="..\vendor\openssl\win64\libcrypto-3-x64.dll" KeyPath="yes" />
@@ -73,6 +74,7 @@
     <DirectoryRef Id="LicensesFolder">
       <Component Id="OpenSslLicense" Guid="3EF1832D-4AA2-4A26-8051-01905C575FFD" Win64="yes">
         <File Id="OpenSslLicenseFile" Name="OpenSSL-LICENSE.txt" Source="..\vendor\openssl\win64\LICENSE.txt" KeyPath="yes" />
+        <File Id="MplLicenseFile" Name="MPL-2.0.txt" Source="..\assets\MPL-2.0.txt" />
       </Component>
     </DirectoryRef>
 

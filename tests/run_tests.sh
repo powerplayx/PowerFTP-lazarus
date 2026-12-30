@@ -17,6 +17,7 @@ run_test() {
 }
 
 run_test tests/test_core.pas test_core 60
+run_test tests/test_updates.pas test_updates 60
 run_test tests/test_server_client.pas test_server_client 120
 run_test tests/test_compare.pas test_compare 120
 run_test tests/test_queue.pas test_queue 180

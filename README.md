@@ -80,6 +80,12 @@ Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
 - **Blue, dark and light themes**, hidden-file display, app zoom (80/100/125/150%, applied after a
   restart), a grid column-order editor in Settings shared by both panes, a 720×600 minimum
   window size, and the current app version in Settings.
+- **GitHub updates** — PowerFTP checks the repository's latest stable GitHub release at startup
+  (quietly unless a newer version exists) and from **Check for updates** in Settings. The update
+  dialog shows the release notes. On Windows it downloads the matching `win64.msi` over
+  certificate-verified HTTPS, checks its size and GitHub-published SHA-256 digest, then starts the
+  installer and closes PowerFTP. If transfers are running, it downloads the installer for you to
+  start after closing PowerFTP. Other platforms open the release page.
 - **Export/import** of sites as portable JSON. Passwords are omitted by default and are written in
   plain text only when the caller explicitly opts in.
 
@@ -117,8 +123,8 @@ build-windows.bat
 ```
 
 The script uses `lazbuild --ws=win32 --os=win64 --cpu=x86_64`. Building a Windows target from
-Linux requires an FPC/Lazarus cross-compiler. The script copies the icons, license notices and
-bundled OpenSSL DLLs into `dist` next to the executable.
+Linux requires an FPC/Lazarus cross-compiler. The script copies the icons, the trusted CA
+certificate bundle, license notices and bundled OpenSSL DLLs into `dist` next to the executable.
 
 ### Windows MSI
 
@@ -140,8 +146,8 @@ override either. To package an existing `dist\PowerFTP.exe` without recompiling:
 build-msi.bat -SkipBuild -WixDir "C:\Program Files (x86)\WiX Toolset v3.14\bin"
 ```
 
-The result is `dist\PowerFTP-1.31-win64.msi`. Installation requires elevation. This build reports
-version 1.31 (0.93 + build 38/100). The upstream feature baseline remains v0.9.3. Neither the
+The result is `dist\PowerFTP-1.32-win64.msi`. Installation requires elevation. This build reports
+version 1.32 (0.93 + build 39/100). The upstream feature baseline remains v0.9.3. Neither the
 executable nor the MSI is code-signed, so sign both with your own certificate before public
 distribution.
 
@@ -161,8 +167,9 @@ project search path. No extra Lazarus packages are required.
 4. Use **Both**, **Local** or **Remote** in the header to change the pane layout.
 5. Right-click or long-press a file row for selection commands and the Tree.
 6. Press **Serve** in the transfer rail to run the receiver, then scan the shown QR code.
-7. **Settings** (gear) controls theme, hidden files and app zoom. **Export** in the header and in
-   the site manager creates a portable JSON file.
+7. **Settings** (gear) controls theme, hidden files, grid column order and app zoom, and has
+   **Check for updates** for the latest GitHub release. **Export** in the header and in the site
+   manager creates a portable JSON file.
 
 ## Data and security
 
@@ -185,6 +192,13 @@ certificate (the QR link does this). The server is intended for a trusted LAN, u
 only, and has no chroot sandbox beyond its path checks. The QR code and receiver link contain the
 receiver password; treat them as secrets.
 
+GitHub update checks and installer downloads use HTTPS with certificate and hostname
+verification. The Windows build ships the curl project's Mozilla-root CA bundle as
+`cacert.pem`; its source snapshot, license and digest are documented in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Downloaded installers are accepted only from this
+repository's GitHub release URLs, must match the release asset size, and are checked against the
+asset's SHA-256 digest when GitHub publishes one.
+
 ## Benchmarks
 
 - [CatchyOS FTP throughput comparison (2026-12-23)](docs/benchmarks/catchyos-ftp-2026-12-23/README.md)
@@ -200,9 +214,10 @@ The repository includes headless tests that do not require a GUI:
 They cover listing parsing (Unix, DOS, MLSD), permission parsing, receiver-link encoding, local
 credential encryption, site/settings storage with export/import, local file operations, an
 in-process FTP and FTPS server/client round trip including upload/download resume, and
-transfer-queue upload/download trees, plus folder compare statuses and sync plans. They need a
-working OpenSSL 3 runtime for the FTPS test. The test runner builds into a temporary directory
-and uses the local FPC installation.
+transfer-queue upload/download trees, folder compare statuses and sync plans, plus update version
+ordering, release JSON parsing and SHA-256 verification. They need a working OpenSSL 3 runtime for
+the FTPS test. The test runner builds into a temporary directory and uses the local FPC
+installation.
 
 ## Repository layout
 
@@ -213,7 +228,7 @@ and uses the local FPC installation.
 | `vendor/synapse/` | Synapse networking library (BSD-style license) |
 | `vendor/openssl/` | OpenSSL 3.5.10 x64 runtime DLLs and license used by the Windows build |
 | `installer/` | WiX v3 MSI project and installer license text |
-| `assets/` | Application icons (ICO and PNG sizes) |
+| `assets/` | Application icons, trusted CA bundle and its MPL license |
 | `docs/screenshots/` | Screenshots used in this README |
 | `docs/benchmarks/` | Benchmark reports, charts and measurements |
 | `tests/` | Headless core, server/client and queue tests |
@@ -243,8 +258,9 @@ This project's original source is released under the MIT License; see [LICENSE](
 (see `vendor/synapse/README.md`). QR generation uses FPC's FPQRCodeGen (Nayuki QR Code generator,
 MIT, as distributed with FPC/fcl-image). The Windows package bundles OpenSSL 3.5.10 x64 under the
 Apache License 2.0; its license is in `vendor/openssl/win64/LICENSE.txt` and is installed as
-`licenses\OpenSSL-LICENSE.txt`. The vendored `ssl_openssl3_lib.pas` has one type-width correction
-so X509 time adjustment works on 64-bit Linux.
+`licenses\OpenSSL-LICENSE.txt`. The CA bundle from Mozilla's root store is under the Mozilla
+Public License 2.0, installed as `licenses\MPL-2.0.txt`. The vendored `ssl_openssl3_lib.pas` has
+one type-width correction so X509 time adjustment works on 64-bit Linux.
 
 PowerFTP is an independent implementation and is not affiliated with or endorsed by the original
 PowerFTP-win author.

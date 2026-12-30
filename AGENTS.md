@@ -69,3 +69,57 @@ This handoff file is the persistent notification channel for the Kotlin agent. D
 Android-only 1.27 changes (no desktop action required): the Android 17
 `ACCESS_LOCAL_NETWORK` runtime permission, the SAF/file-backed Serve **Select Folder**
 picker fix, and the Serve-stop ANR fix for idle clients.
+
+## Pending handoff from PowerFTP Kotlin — 2026-12-29 (Kotlin 1.31 development tree, build 81)
+
+1. **Transfer buttons moved into the panes; Serve and Compare in the top bar; Export only on Saved sites**
+   - Kotlin moved **Upload** out of the center transfer rail/bar into the local pane header,
+     and **Download** into the remote pane header. **Serve** and **Compare** moved from the
+     center transfer rail/bar to the top bar (text buttons on wide layouts, icon buttons on
+     narrow layouts). The center rail/bar is gone, so the panes use that space. **Export** was
+     removed from the main top bar; the Saved sites page keeps its **Export** button. The pane
+     item count now sits beside the `LOCAL`/`REMOTE` label to leave room for the pane-header
+     button. On the compact two-row header the redundant `Panes` caption was dropped so the
+     layout selector still shows its current value next to the Serve/Compare icons.
+   - Android-relevant behavior: Upload is enabled while connected even in Local-only pane
+     layout, and Download is enabled while connected even in Remote-only layout (each pane is
+     visible in Both and its own mode). Compare is enabled while connected with a local folder
+     selected. Upload/download still act on the checked items or highlighted row exactly as
+     before.
+   - Lazarus currently puts Upload, Serve, Download, and Compare in the center rail (or in
+     the bar between stacked panes), and also has Export in the main toolbar alongside the
+     Saved sites Export button. Match the placement: local-pane Upload, remote-pane Download,
+     top-bar Serve and Compare (no center rail/bar), and remove the main toolbar Export.
+     Update the README instructions that point at the center rail.
+   - Kotlin reference: `ui/PaneCard.kt` (`FilePaneCard`), `ui/MainScreen.kt` (`MainHeader`),
+     `ui/PowerFtpApp.kt`, `ui/SitesScreens.kt` (`SitesScreen` Export).
+   - Lazarus target: `src/PowerFTP.MainForm.pas` (`FUploadBtn`, `FServeBtn`, `FDownloadBtn`,
+     `FCompareBtn`, `FExportBtn`, and the rail/button layout code), `src/PowerFTP.SitesForm.pas`
+     (Export stays there), `README.md`.
+
+## Completed handoff from PowerFTP Kotlin — 2026-12-30 (Kotlin 1.32, build 82)
+
+1. **In-app updates from GitHub releases — completed in Lazarus 1.32, build 39**
+   - Kotlin **Settings → Updates** now checks
+     `https://api.github.com/repos/powerplayx/PowerFTP-kotlin/releases/latest`, compares the
+     release tag version with the installed version, and reports whether a newer version is
+     available. When available it downloads the non-debug release APK with progress, fetches
+     the matching `.sha256` asset and verifies the downloaded APK before opening Android's
+     package installer (or the "Install unknown apps" settings page when that permission is
+     not yet granted). The first check runs automatically when Settings opens; errors are
+     shown in the Updates card.
+   - Android-only implementation details: `REQUEST_INSTALL_PACKAGES` in the manifest,
+     `FileProvider` URI handoff, and the Android package-installer / unknown-sources flow.
+   - Desktop implementation (2026-12-30, Lazarus 1.32, build 39): PowerFTP checks the latest
+     `powerplayx/PowerFTP-lazarus` release at startup and from **Check for updates** in Settings.
+     It shows release notes, and on Windows downloads the `win64.msi` over certificate-verified
+     HTTPS, verifies its size and GitHub SHA-256 digest, starts the installer, and closes the app.
+     Other platforms and busy-transfer sessions download the installer for manual installation.
+   - Lazarus implementation: `src/PowerFTP.Updates.pas`, `src/PowerFTP.UpdateForm.pas`,
+     `src/PowerFTP.Hash.pas`, `src/PowerFTP.MainForm.pas`, `src/PowerFTP.SettingsForm.pas`,
+     `src/PowerFTP.Types.pas`, `assets/cacert.pem`, `installer/PowerFTP.wxs`, `README.md`.
+   - Kotlin reference: `core/UpdateChecker.kt`, `app/AppViewModel.kt` (update state and
+     check/download/install methods), `ui/SettingsScreen.kt` (Updates card),
+     `AndroidManifest.xml`, `UpdateCheckerTest.kt`.
+   - The Kotlin agent already shipped the matching Android behavior in Kotlin 1.32, build 82;
+     no further Kotlin work is required for this handoff.

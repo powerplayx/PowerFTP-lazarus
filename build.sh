@@ -21,5 +21,8 @@ mkdir -p dist/assets
 "$LAZBUILD" "${PROJECT_ARGS[@]}" --ws=gtk3 PowerFTP.lpi
 
 cp -f assets/powerftp.ico assets/powerftp.png assets/powerftp-*.png dist/assets/
+cp -f assets/cacert.pem dist/
 cp -f LICENSE THIRD-PARTY-NOTICES.md dist/
+mkdir -p dist/licenses
+cp -f assets/MPL-2.0.txt dist/licenses/MPL-2.0.txt
 echo "Built: $ROOT/dist/PowerFTP"

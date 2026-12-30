@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 # Product version scheme: 0.93 + build/100. Build 11 is 0.93 + 0.11 = 1.04.
 $baseVersion = [decimal]0.93
-$buildNumber = 38
+$buildNumber = 39
 $version = ($baseVersion + [decimal]$buildNumber / 100).ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture)
 $msi = Join-Path $root "dist\PowerFTP-$version-win64.msi"
 $wxs = Join-Path $root 'installer\PowerFTP.wxs'
@@ -114,6 +114,7 @@ $required = @(
   'dist\assets\powerftp-64.png',
   'dist\assets\powerftp-128.png',
   'dist\assets\powerftp-256.png',
+  'dist\cacert.pem',
   'vendor\openssl\win64\libcrypto-3-x64.dll',
   'vendor\openssl\win64\libssl-3-x64.dll',
   'vendor\openssl\win64\LICENSE.txt'

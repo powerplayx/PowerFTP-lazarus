@@ -52,8 +52,10 @@ type
     FZoom: Integer;
     FShowHidden: Boolean;
     FColumnOrder: string;
+    FCheckUpdates: Boolean;
     procedure DoneClicked(Sender: TObject);
     procedure ColumnsClicked(Sender: TObject);
+    procedure CheckClicked(Sender: TObject);
   protected
     procedure KeyDown(var Key: Word; Shift: TShiftState); override;
   public
@@ -62,9 +64,11 @@ type
     property ZoomChoice: Integer read FZoom;
     property ShowHiddenChoice: Boolean read FShowHidden;
     property ColumnOrderChoice: string read FColumnOrder;
+    property CheckUpdatesRequested: Boolean read FCheckUpdates;
   end;
 
-function RunSettingsDialog(AOwner: TComponent; Settings: TAppSettings): Boolean;
+function RunSettingsDialog(AOwner: TComponent; Settings: TAppSettings;
+  out ACheckUpdates: Boolean): Boolean;
 
 implementation
 
@@ -74,13 +78,16 @@ uses
 
 function RunColumnOrderDialog(AOwner: TComponent; var AOrder: string): Boolean; forward;
 
-function RunSettingsDialog(AOwner: TComponent; Settings: TAppSettings): Boolean;
+function RunSettingsDialog(AOwner: TComponent; Settings: TAppSettings;
+  out ACheckUpdates: Boolean): Boolean;
 var
   F: TSettingsForm;
 begin
+  ACheckUpdates := False;
   F := TSettingsForm.Create(AOwner, Settings);
   try
     Result := F.ShowModal = mrOk;
+    ACheckUpdates := F.CheckUpdatesRequested;
     if Result then
     begin
       Settings.Theme := F.ThemeChoice;
@@ -101,7 +108,7 @@ var
   ThemeSeg: TSegmentBar;
   ZoomSeg: TSegmentBar;
   Toggle: TToggleSwitch;
-  Done, ColumnsBtn: TFlatButton;
+  Done, ColumnsBtn, UpdateBtn: TFlatButton;
   HiddenDesc: TLabel;
   I: Integer;
 const
@@ -253,6 +260,13 @@ begin
   Done.OnClick := @DoneClicked;
   Done.SetBounds(ClientWidth - Px(24) - Px(110), ClientHeight - Px(22) - Px(38), Px(110), Px(38));
 
+  UpdateBtn := TFlatButton.Create(Self);
+  UpdateBtn.Parent := Self;
+  UpdateBtn.Caption := 'Check for updates';
+  UpdateBtn.ButtonStyle := fbsSecondary;
+  UpdateBtn.OnClick := @CheckClicked;
+  UpdateBtn.SetBounds(Px(150), Done.Top, Px(156), Px(38));
+
   VersionLabel := TLabel.Create(Self);
   VersionLabel.Parent := Self;
   VersionLabel.AutoSize := False;
@@ -261,8 +275,8 @@ begin
   VersionLabel.Font.Name := UiFontName;
   VersionLabel.Font.Size := Round(8.5 * GuiScale);
   VersionLabel.Font.Color := P.TextMuted;
-  VersionLabel.Caption := 'App version ' + PowerFTPVersion;
-  VersionLabel.SetBounds(Px(26), ClientHeight - Px(51), Px(300), Px(22));
+  VersionLabel.Caption := 'Version ' + PowerFTPVersion;
+  VersionLabel.SetBounds(Px(26), ClientHeight - Px(45), Px(116), Px(22));
 
   FThemeSeg := ThemeSeg;
   FZoomSeg := ZoomSeg;
@@ -272,6 +286,7 @@ begin
   FZoom := Settings.ZoomPercent;
   FShowHidden := Settings.ShowHiddenFiles;
   FColumnOrder := NormalizeColumnOrder(Settings.ColumnOrder);
+  FCheckUpdates := False;
 end;
 
 procedure TSettingsForm.ColumnsClicked(Sender: TObject);
@@ -304,6 +319,12 @@ begin
     FZoom := ZoomValues[ZoomSeg.SelectedIndex];
   FShowHidden := Toggle.Checked;
   ModalResult := mrOk;
+end;
+
+procedure TSettingsForm.CheckClicked(Sender: TObject);
+begin
+  DoneClicked(Sender);
+  FCheckUpdates := True;
 end;
 
 procedure TSettingsForm.KeyDown(var Key: Word; Shift: TShiftState);

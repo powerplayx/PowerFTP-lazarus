@@ -8,7 +8,7 @@ uses
   Classes, SysUtils, Types, Graphics, Controls, Forms, StdCtrls, ExtCtrls,
   PowerFTP.Types, PowerFTP.Compare, PowerFTP.Storage, PowerFTP.TransferQueue, PowerFTP.FTPClient,
   PowerFTP.FilePane, PowerFTP.Theme, PowerFTP.Controls, PowerFTP.MenuPopup,
-  PowerFTP.ServeForm;
+  PowerFTP.ServeForm, PowerFTP.Updates;
 
 type
   TStatusTone = (stNormal, stSuccess, stBusy, stError);
@@ -44,6 +44,10 @@ type
     FZipThread: TThread;
     FServerForm: TServerForm;
     FTimer: TTimer;
+    FUpdateCheckThread: TThread;
+    FAvailableUpdate: TReleaseInfo;
+    FUpdatePromptHandled: Boolean;
+    FStartupUpdateChecked: Boolean;
     FSiteMenu, FPanesMenu: TMenuPopup;
     FLogo: TLogo;
     FTitleLbl, FSubtitleLbl: TLabel;
@@ -108,6 +112,9 @@ type
     procedure CheckPropertiesFinished;
     procedure UpdateQueueDisplay;
     procedure UpdateTransferIndicators;
+    procedure StartUpdateCheck;
+    procedure CheckUpdateFinished;
+    procedure ShowUpdateDialog(AInitialRelease: TReleaseInfo; ACanInstall: Boolean);
     function StatusToneColor(ATone: TStatusTone): TColor;
     function CurrentSite: TSiteProfile;
     function FindSiteById(const AId: string): TSiteProfile;
@@ -205,7 +212,7 @@ uses
   PowerFTP.FileListView, PowerFTP.FileOps, PowerFTP.RowList,
   PowerFTP.Dialogs, PowerFTP.SiteEditorForm, PowerFTP.SitesForm,
   PowerFTP.SettingsForm, PowerFTP.QueueForm, PowerFTP.TreeForm, PowerFTP.CompareForm,
-  PowerFTP.Server, SyncObjs, Zipper;
+  PowerFTP.Server, PowerFTP.UpdateForm, SyncObjs, Zipper;
 
 const
   CmdSiteNew = 900;
@@ -221,6 +228,14 @@ type
   public
     Path: string;
     IsDirectory: Boolean;
+  end;
+
+  TMainUpdateCheckWorker = class(TThread)
+  public
+    Release: TReleaseInfo;
+    Error: string;
+    procedure Execute; override;
+    destructor Destroy; override;
   end;
 
   TDeleteWorker = class(TThread)
@@ -1702,6 +1717,30 @@ begin
   end;
 end;
 
+procedure TMainUpdateCheckWorker.Execute;
+begin
+  try
+    if not FetchLatestRelease(Release, Error) then
+    begin
+      Release.Free;
+      Release := nil;
+    end;
+  except
+    on E: Exception do
+    begin
+      Release.Free;
+      Release := nil;
+      Error := E.Message;
+    end;
+  end;
+end;
+
+destructor TMainUpdateCheckWorker.Destroy;
+begin
+  Release.Free;
+  inherited Destroy;
+end;
+
 constructor TPowerFTPMainForm.Create(AOwner: TComponent);
 var
   P: TThemePalette;
@@ -1718,6 +1757,10 @@ begin
   FDuplicateThread := nil;
   FLocalTransferThread := nil;
   FZipThread := nil;
+  FUpdateCheckThread := nil;
+  FAvailableUpdate := nil;
+  FUpdatePromptHandled := False;
+  FStartupUpdateChecked := False;
   FStorage := TStorage.Create;
   LastErr := FStorage.LastError;
   HadSettings := FileExists(FStorage.SettingsFilePath);
@@ -1862,6 +1905,14 @@ begin
     FZipThread.Free;
     FZipThread := nil;
   end;
+  if FUpdateCheckThread <> nil then
+  begin
+    FUpdateCheckThread.WaitFor;
+    FUpdateCheckThread.Free;
+    FUpdateCheckThread := nil;
+  end;
+  FAvailableUpdate.Free;
+  FAvailableUpdate := nil;
   if FServerForm <> nil then
     FreeAndNil(FServerForm);
   DisconnectCurrent;
@@ -3379,6 +3430,75 @@ begin
   end;
 end;
 
+procedure TPowerFTPMainForm.StartUpdateCheck;
+var
+  Worker: TMainUpdateCheckWorker;
+begin
+  if FUpdateCheckThread <> nil then
+    Exit;
+  Worker := TMainUpdateCheckWorker.Create(True);
+  Worker.Release := nil;
+  Worker.Error := '';
+  try
+    Worker.Start;
+  except
+    Worker.Free;
+    raise;
+  end;
+  FUpdateCheckThread := Worker;
+end;
+
+procedure TPowerFTPMainForm.CheckUpdateFinished;
+var
+  Worker: TMainUpdateCheckWorker;
+  NewRelease: TReleaseInfo;
+begin
+  if FUpdateCheckThread <> nil then
+  begin
+    if not FUpdateCheckThread.Finished then
+      Exit;
+    Worker := TMainUpdateCheckWorker(FUpdateCheckThread);
+    FUpdateCheckThread := nil;
+    Worker.WaitFor;
+    NewRelease := Worker.Release;
+    Worker.Release := nil;
+    Worker.Free;
+    if NewRelease <> nil then
+    begin
+      if CompareVersions(NewRelease.Version, PowerFTPVersion) > 0 then
+      begin
+        FAvailableUpdate.Free;
+        FAvailableUpdate := NewRelease;
+        if not FClosing then
+          SetStatus('PowerFTP ' + NewRelease.Version +
+            ' is available from GitHub.', stSuccess);
+      end
+      else
+        NewRelease.Free;
+    end;
+  end;
+
+  if (FAvailableUpdate <> nil) and (not FUpdatePromptHandled) and
+    (Screen <> nil) and (Screen.ActiveForm = Self) then
+  begin
+    NewRelease := FAvailableUpdate;
+    FAvailableUpdate := nil;
+    ShowUpdateDialog(NewRelease,
+      (not FOperationBusy) and ((FQueue = nil) or not FQueue.Busy));
+  end;
+end;
+
+procedure TPowerFTPMainForm.ShowUpdateDialog(AInitialRelease: TReleaseInfo;
+  ACanInstall: Boolean);
+var
+  InstallStarted: Boolean;
+begin
+  FUpdatePromptHandled := True;
+  RunUpdateDialog(Self, AInitialRelease, ACanInstall, InstallStarted);
+  if InstallStarted then
+    Close;
+end;
+
 procedure TPowerFTPMainForm.UpdateHeader;
 var
   Site: TSiteProfile;
@@ -3801,12 +3921,13 @@ var
   OldHidden: Boolean;
   OldZoom: Integer;
   OldColumnOrder: string;
+  CheckUpdates: Boolean;
 begin
   OldTheme := FSettings.Theme;
   OldHidden := FSettings.ShowHiddenFiles;
   OldZoom := FSettings.ZoomPercent;
   OldColumnOrder := FSettings.ColumnOrder;
-  if not RunSettingsDialog(Self, FSettings) then
+  if not RunSettingsDialog(Self, FSettings, CheckUpdates) then
     Exit;
   if not SameText(OldTheme, FSettings.Theme) then
   begin
@@ -3829,6 +3950,9 @@ begin
   SetStatus('Settings saved.', stSuccess);
   if OldZoom <> FSettings.ZoomPercent then
     ShowInfoDialog('Restart required', 'The new app zoom level will take effect after PowerFTP restarts.');
+  if CheckUpdates then
+    ShowUpdateDialog(nil, (not FOperationBusy) and
+      ((FQueue = nil) or not FQueue.Busy));
 end;
 
 function TPowerFTPMainForm.LoadLocal(const APath: string; Persist, Announce, ClearFilter: Boolean;
@@ -5705,6 +5829,7 @@ begin
   UpdateQueueDisplay;
   UpdateActionState;
   UpdateServerState;
+  CheckUpdateFinished;
 end;
 
 procedure TPowerFTPMainForm.MainResize(Sender: TObject);
@@ -5722,6 +5847,11 @@ begin
     FLocalPane.FocusList
   else if (FRemotePane <> nil) and FRemotePane.Visible and FConnected then
     FRemotePane.FocusList;
+  if not FStartupUpdateChecked then
+  begin
+    FStartupUpdateChecked := True;
+    StartUpdateCheck;
+  end;
 end;
 
 procedure TPowerFTPMainForm.MainClose(Sender: TObject; var CloseAction: TCloseAction);
