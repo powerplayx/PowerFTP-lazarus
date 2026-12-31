@@ -1,0 +1,4 @@
+run,mode,version,files,folders,bytes,transfer_seconds,manual_retry_seconds,total_seconds,line_ending_changed_files,git_fsck,sha256_identical_common_files,sha256_checked_common_files,new_remote_files
+PowerFTP,Binary (explicit),1.32 successful retry,16086,770,1489378045,1279,0,1279,0,pass,16086,16086,0
+FileZilla Auto,Auto/ASCII,3.72.1,16088,771,1524557521,1299,187,1486,6280,fail,9806,16086,2
+FileZilla Binary,Binary,3.72.1,16088,771,1521575936,1289,167,1456,0,pass,16086,16086,2
