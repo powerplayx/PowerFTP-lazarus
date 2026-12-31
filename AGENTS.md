@@ -97,6 +97,31 @@ picker fix, and the Serve-stop ANR fix for idle clients.
      `FCompareBtn`, `FExportBtn`, and the rail/button layout code), `src/PowerFTP.SitesForm.pas`
      (Export stays there), `README.md`.
 
+## Pending handoff from PowerFTP Kotlin — 2026-12-31 (Kotlin 1.35, build 85)
+
+1. **Keep the device awake while transfers are active** (Android behavior; decide on a
+   Windows equivalent)
+   - Kotlin now sets `FLAG_KEEP_SCREEN_ON` on the main window while any transfer job is queued
+     or running, and clears it when the queue is idle, so a long upload/download is not
+     interrupted by the screen timing out and locking. This complements the existing
+     `PowerManager.PARTIAL_WAKE_LOCK` (`PowerFTP:transfer`), which stays held during transfers
+     so the CPU/network keep running if the app is backgrounded.
+   - Android-relevant behavior: tested on HONOR X7 (`JMS-L09`, Android 15 / API 35) with
+     Kotlin 1.35 (build 85) and the screen timeout temporarily set to 15 s. A full `pos` folder
+     re-download (16,088 files) stayed in `Counting files…` for 28 s with
+     `mWakefulness=Awake`, `mHoldScreenWindow` = PowerFTP, window `fl=KEEP_SCREEN_ON`, and
+     `PowerFTP:transfer (partial)` held. After cancelling, the flag and wake lock released and
+     the device slept on the 15 s timeout; the timeout was restored to 5 min.
+   - Lazarus currently has no sleep/standby prevention while transfers are active. Decide
+     whether a Windows equivalent is wanted (for example
+     `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` while the transfer queue is
+     busy) so the desktop app can keep a long transfer alive during system idle/sleep.
+   - Kotlin reference: `MainActivity.kt` (queue observer + `FLAG_KEEP_SCREEN_ON`),
+     `app/AppViewModel.kt` (`observeTransferActivity`, `setTransferWakeLock`),
+     `core/TransferQueue.kt` (`TransferJob.isActive`); test
+     `core/TransferActivityTest.kt` (`queuedAndRunningJobsAreTheOnlyActiveOnes`). All 83 JVM
+     tests pass.
+
 ## Completed handoff from PowerFTP Kotlin — 2026-12-30 (Kotlin 1.32, build 82)
 
 1. **In-app updates from GitHub releases — completed in Lazarus 1.32, build 39**
