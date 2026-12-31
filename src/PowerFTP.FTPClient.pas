@@ -68,7 +68,13 @@ type
   TPowerFTPSend = class(TFTPSend)
   private
     FWantTLS: Boolean;
+    FLastDataError: string;
     function EnsureBinaryMode(out Error: string): Boolean;
+    function ConnectPassiveData(out Error: string): Boolean;
+    function TryExtendedPassive(out Error: string): Boolean;
+    procedure RecordDataSocketError;
+  protected
+    function DataSocket: Boolean; override;
   public
     function LoginSecure(out Error: string): Boolean;
     function FetchRaw(const Command: string; out Raw: string; out Error: string): Boolean;
@@ -79,6 +85,7 @@ type
       OnBytes: TClientTransferBytesEvent; IsCancelled: TClientCancelEvent;
       out Error: string; AStartOffset: Int64 = 0): Boolean;
     property WantTLS: Boolean read FWantTLS write FWantTLS;
+    property LastDataError: string read FLastDataError;
   end;
 
 function FTPPathsEqual(const A, B: string): Boolean;
@@ -170,6 +177,7 @@ begin
     FSock.SetSendTimeout(FTimeout);
     FDSock.SetRecvTimeout(FTimeout);
     FDSock.SetSendTimeout(FTimeout);
+    FDSock.ConnectionTimeout := 15000;
     if not Connect then
     begin
       Error := 'Could not connect to ' + TargetHost + ':' + TargetPort + '.';
@@ -244,6 +252,91 @@ begin
   end;
 end;
 
+function TPowerFTPSend.ConnectPassiveData(out Error: string): Boolean;
+begin
+  Result := False;
+  Error := '';
+  FDSock.CloseSocket;
+  FDSock.Bind(FIPInterface, cAnyPort);
+  FDSock.Connect(FDataIP, FDataPort);
+  Result := FDSock.LastError = 0;
+  if not Result then
+    Error := SafeErrorText(FDSock.LastErrorDesc, 'the passive data connection failed.') +
+      ' (' + FDataIP + ':' + FDataPort + ')';
+end;
+
+function TPowerFTPSend.TryExtendedPassive(out Error: string): Boolean;
+var
+  X: Integer;
+  Family: string;
+begin
+  Result := False;
+  Error := '';
+  if FForceOldPort then
+  begin
+    Error := 'Extended passive mode is disabled for this connection.';
+    Exit;
+  end;
+  if FSock.IP6used then
+    Family := '2'
+  else
+    Family := '1';
+  X := FTPCommand('EPSV ' + Family);
+  if (X div 100) <> 2 then
+  begin
+    Error := SafeErrorText(ResultString, 'the server rejected EPSV.');
+    Exit;
+  end;
+  ParseRemoteEPSV(ResultString);
+  // EPSV deliberately has no address of its own: use the peer that already
+  // carries the authenticated control connection.
+  if FSock.GetRemoteSinIP <> '' then
+    FDataIP := FSock.GetRemoteSinIP;
+  Result := ConnectPassiveData(Error);
+end;
+
+procedure TPowerFTPSend.RecordDataSocketError;
+begin
+  if FDSock.LastError <> 0 then
+    FLastDataError := SafeErrorText(FDSock.LastErrorDesc,
+      'the passive data connection failed.') + ' (' + FDataIP + ':' + FDataPort + ')'
+  else
+    FLastDataError := SafeErrorText(ResultString, 'the server rejected passive mode.');
+end;
+
+function TPowerFTPSend.DataSocket: Boolean;
+var
+  Attempt: Integer;
+  Err: string;
+begin
+  FLastDataError := '';
+  if not FPassiveMode and not FIsDataTLS then
+    Exit(inherited DataSocket);
+
+  // Keep the long-standing PASV path first. Some servers and firewalls drop
+  // only occasional passive handshakes, so retry with a fresh EPSV listener
+  // instead of failing an entire folder transfer on one dropped connection.
+  Result := inherited DataSocket;
+  if Result then
+    Exit;
+  RecordDataSocketError;
+  for Attempt := 1 to 2 do
+  begin
+    FDSock.CloseSocket;
+    if TryExtendedPassive(Err) then
+      Exit(True);
+    FLastDataError := Err;
+    FDSock.CloseSocket;
+    Result := inherited DataSocket;
+    if Result then
+      Exit;
+    RecordDataSocketError;
+    Sleep(250 * Attempt);
+  end;
+  FDSock.CloseSocket;
+  Result := False;
+end;
+
 function TPowerFTPSend.FetchRaw(const Command: string; out Raw: string; out Error: string): Boolean;
 var
   X: Integer;
@@ -261,7 +354,8 @@ begin
   FBinaryMode := False;
   if not DataSocket then
   begin
-    Error := 'Could not open a passive data connection: ' + SafeErrorText(ResultString, 'unexpected reply.');
+    Error := 'Could not open a passive data connection: ' +
+      SafeErrorText(LastDataError, SafeErrorText(ResultString, 'unexpected reply.'));
     Exit;
   end;
   X := FTPCommand(Command);
@@ -346,7 +440,8 @@ begin
       RemoteSize := FileSize(RemoteFile);
     if not DataSocket then
     begin
-      Error := 'Could not open a passive data connection: ' + SafeErrorText(ResultString, 'unexpected reply.');
+      Error := 'Could not open a passive data connection: ' +
+        SafeErrorText(LastDataError, SafeErrorText(ResultString, 'unexpected reply.'));
       RemoveEmptyTemp;
       Exit;
     end;
@@ -522,7 +617,8 @@ begin
       Exit;
     if not DataSocket then
     begin
-      Error := 'Could not open a passive data connection: ' + SafeErrorText(ResultString, 'unexpected reply.');
+      Error := 'Could not open a passive data connection: ' +
+        SafeErrorText(LastDataError, SafeErrorText(ResultString, 'unexpected reply.'));
       Exit;
     end;
     if StartOffset > 0 then

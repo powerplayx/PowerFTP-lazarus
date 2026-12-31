@@ -22,6 +22,8 @@ Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
 - **FTP and explicit FTPS** through Synapse, with passive/active mode per site and optional
   certificate verification bypass. MLSD is preferred; LIST -a/LIST fall back automatically.
   Refresh reconnects automatically if the server has dropped the idle browsing connection.
+  Dropped or timed-out passive data connections are retried with fresh PASV/EPSV connections,
+  and failures report the socket error and endpoint.
 - **Saved sites** with name, host, protocol, port, username/password, remote/local start folders,
   passive mode and certificate-trust preference. The site manager can create, edit, duplicate,
   delete, import and export sites. The editor includes a live connection test.
@@ -146,8 +148,8 @@ override either. To package an existing `dist\PowerFTP.exe` without recompiling:
 build-msi.bat -SkipBuild -WixDir "C:\Program Files (x86)\WiX Toolset v3.14\bin"
 ```
 
-The result is `dist\PowerFTP-1.32-win64.msi`. Installation requires elevation. This build reports
-version 1.32 (0.93 + build 39/100). The upstream feature baseline remains v0.9.3. Neither the
+The result is `dist\PowerFTP-1.33-win64.msi`. Installation requires elevation. This build reports
+version 1.33 (0.93 + build 40/100). The upstream feature baseline remains v0.9.3. Neither the
 executable nor the MSI is code-signed, so sign both with your own certificate before public
 distribution.
 
