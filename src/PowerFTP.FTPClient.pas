@@ -62,7 +62,7 @@ function FTPUploadPartPath(const LocalFile, RemoteFile: string): string;
 implementation
 
 uses
-  ftpsend, blcksock, ssl_openssl3, PowerFTP.Listing;
+  ftpsend, blcksock, synsock, ssl_openssl3, PowerFTP.Listing;
 
 type
   TPowerFTPSend = class(TFTPSend)
@@ -73,6 +73,7 @@ type
     function ConnectPassiveData(out Error: string): Boolean;
     function TryExtendedPassive(out Error: string): Boolean;
     procedure RecordDataSocketError;
+    function VerifyPassiveConnection(out Error: string): Boolean;
   protected
     function DataSocket: Boolean; override;
   public
@@ -260,9 +261,12 @@ begin
   FDSock.Bind(FIPInterface, cAnyPort);
   FDSock.Connect(FDataIP, FDataPort);
   Result := FDSock.LastError = 0;
+  if Result then
+    Result := VerifyPassiveConnection(Error);
   if not Result then
-    Error := SafeErrorText(FDSock.LastErrorDesc, 'the passive data connection failed.') +
-      ' (' + FDataIP + ':' + FDataPort + ')';
+    if Error = '' then
+      Error := SafeErrorText(FDSock.LastErrorDesc, 'the passive data connection failed.') +
+        ' (' + FDataIP + ':' + FDataPort + ')';
 end;
 
 function TPowerFTPSend.TryExtendedPassive(out Error: string): Boolean;
@@ -304,6 +308,29 @@ begin
     FLastDataError := SafeErrorText(ResultString, 'the server rejected passive mode.');
 end;
 
+function TPowerFTPSend.VerifyPassiveConnection(out Error: string): Boolean;
+var
+  SockError, Len: Integer;
+begin
+  Result := True;
+  Error := '';
+  SockError := 0;
+  Len := SizeOf(SockError);
+  // Synapse opens the connection with a timeout in non-blocking mode and
+  // treats any writable socket as connected. A refused connection is
+  // therefore reported as successful unless the pending socket error is
+  // collected explicitly; without this check the EPSV fallback never runs.
+  if synsock.GetSockOpt(FDSock.Socket, integer(synsock.SOL_SOCKET),
+    integer(synsock.SO_ERROR), @SockError, Len) <> 0 then
+    SockError := synsock.WSAGetLastError;
+  if SockError <> 0 then
+  begin
+    Result := False;
+    Error := Format('the passive data connection failed (socket error %d).',
+      [SockError]);
+  end;
+end;
+
 function TPowerFTPSend.DataSocket: Boolean;
 var
   Attempt: Integer;
@@ -318,8 +345,15 @@ begin
   // instead of failing an entire folder transfer on one dropped connection.
   Result := inherited DataSocket;
   if Result then
+    Result := VerifyPassiveConnection(Err);
+  if Result then
     Exit;
-  RecordDataSocketError;
+  if Err <> '' then
+    FLastDataError := Err
+  else
+    RecordDataSocketError;
+  if Err <> '' then
+    FDSock.CloseSocket;
   for Attempt := 1 to 2 do
   begin
     FDSock.CloseSocket;
@@ -329,8 +363,15 @@ begin
     FDSock.CloseSocket;
     Result := inherited DataSocket;
     if Result then
+      Result := VerifyPassiveConnection(Err);
+    if Result then
       Exit;
-    RecordDataSocketError;
+    if Err <> '' then
+      FLastDataError := Err
+    else
+      RecordDataSocketError;
+    if Err <> '' then
+      FDSock.CloseSocket;
     Sleep(250 * Attempt);
   end;
   FDSock.CloseSocket;

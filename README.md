@@ -98,11 +98,11 @@ Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
   The Windows build bundles the OpenSSL 3.5.10 x64 runtime DLLs in `vendor/openssl/win64`.
 - The LCL, FCL, and the FPQRCodeGen unit that ships with FPC's `fcl-image` package.
 
-The checked-in project was built and tested on Linux x86-64 with FPC 3.2.2 using a Lazarus
-installation that includes the GTK3 units. The build machine's system Lazarus 4.8 did not contain
-those units, so the final local build used a user-local Lazarus (4.99 snapshot) installation. The
-Windows x86-64 target has also been built with Lazarus 4.8 / FPC 3.2.2 and smoke-tested, including
-FTP/FTPS round-trip and transfer-queue checks.
+The checked-in Linux x86-64 binary was built with a user-local Lazarus 5.0RC2 (GTK3) and
+FPC 3.2.4 installation, because the distribution Lazarus package did not include the GTK3 units.
+The test suite and a GUI startup smoke test pass on that build. The Windows x86-64 target has
+also been built with Lazarus 4.8 / FPC 3.2.2 and smoke-tested, including FTP/FTPS round-trip and
+transfer-queue checks.
 
 ## Build and run
 
