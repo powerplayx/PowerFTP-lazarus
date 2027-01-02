@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+
+if [ -z "${APPDIR:-}" ]; then
+  APPDIR="$(CDPATH= cd "$(dirname "$0")" && pwd)"
+fi
+
+export PATH="$APPDIR/usr/bin${PATH:+:$PATH}"
+exec "$APPDIR/usr/bin/PowerFTP" "$@"

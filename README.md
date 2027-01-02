@@ -97,6 +97,7 @@ Settings: ![PowerFTP Settings](docs/screenshots/settings.png)
 - OpenSSL 3 runtime libraries available to the process (`libssl.so.3`, `libcrypto.so.3` on Linux).
   The Windows build bundles the OpenSSL 3.5.10 x64 runtime DLLs in `vendor/openssl/win64`.
 - The LCL, FCL, and the FPQRCodeGen unit that ships with FPC's `fcl-image` package.
+- `appimagetool` (on `PATH`, or set `APPIMAGE_TOOL`) to build the Linux AppImage.
 
 The checked-in Linux x86-64 binary was built with a user-local Lazarus 5.0RC2 (GTK3) and
 FPC 3.2.4 installation, because the distribution Lazarus package did not include the GTK3 units.
@@ -117,6 +118,19 @@ LAZARUS_DIR="$HOME/Lazarus" ./build.sh
 `build.sh` invokes `lazbuild` for the GTK3 widgetset and copies the icons to `dist/assets`.
 The produced binary is `dist/PowerFTP`; it can also be opened and built in the Lazarus IDE.
 All forms and dialogs are constructed in Pascal at run time, so there are no `.lfm` form files.
+
+### Linux AppImage
+
+After building the Linux binary, package it as a single-file AppImage:
+
+```bash
+./build-appimage.sh
+```
+
+The result is `dist/PowerFTP-<version>-x86_64.AppImage`. It bundles the executable, icons, the
+trusted CA bundle, a desktop entry and the license notices. The host provides GTK3 and the OpenSSL
+3 runtime libraries, as for the Linux binary. If FUSE is unavailable, run the AppImage with
+`--appimage-extract-and-run` or set `APPIMAGE_EXTRACT_AND_RUN=1`.
 
 To build natively on 64-bit Windows with a Lazarus installation at `C:\Lazarus`:
 
@@ -230,11 +244,12 @@ installation.
 | `vendor/synapse/` | Synapse networking library (BSD-style license) |
 | `vendor/openssl/` | OpenSSL 3.5.10 x64 runtime DLLs and license used by the Windows build |
 | `installer/` | WiX v3 MSI project and installer license text |
+| `packaging/linux/` | AppRun and desktop entry used by the Linux AppImage |
 | `assets/` | Application icons, trusted CA bundle and its MPL license |
 | `docs/screenshots/` | Screenshots used in this README |
 | `docs/benchmarks/` | Benchmark reports, charts and measurements |
 | `tests/` | Headless core, server/client and queue tests |
-| `dist/` | Built executables, icons, bundled license notices, and the Windows MSI |
+| `dist/` | Built executables, icons, bundled license notices, the Windows MSI and the Linux AppImage |
 
 ## Upstream and scope
 

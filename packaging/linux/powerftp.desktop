@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=PowerFTP
+GenericName=FTP Client
+Comment=Dual-pane FTP and FTPS client
+Exec=PowerFTP
+Icon=powerftp
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=ftp;ftps;file transfer;
+StartupNotify=true
